@@ -1,0 +1,5 @@
+{
+  "name": "Fuseword",
+  "description": "A fast multiplayer word-reaction game where you pass a ticking bomb with a hidden fuse by typing valid words containing the active syllable.",
+  "requestFramePermissions": []
+}

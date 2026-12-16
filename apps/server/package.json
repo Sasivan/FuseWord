@@ -1,0 +1,10 @@
+{
+  "name": "@fuseword/server",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@fuseword/engine": "*",
+    "@fuseword/protocol": "*",
+    "socket.io": "^4.8.4"
+  }
+}

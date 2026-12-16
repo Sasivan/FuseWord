@@ -1,0 +1,1006 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import type { User } from 'firebase/auth';
+import type { Socket } from 'socket.io-client';
+import {
+  PROTOCOL_VERSION,
+  type BotTierId,
+  type ClientSnapshot,
+  type ErrorCode,
+  type ServerMessage,
+  type SessionHistoryItem,
+} from '@fuseword/protocol';
+import {
+  clearRejoinSession,
+  clearStoredSession,
+  connectSocket,
+  loadJoinedRooms,
+  loadRejoinSession,
+  loadStoredNickname,
+  loadStoredSession,
+  onServerMessage,
+  rememberJoinedRoom,
+  send,
+  storeRejoinSession,
+  storeSession,
+  storeStoredPrefs,
+} from '../lib/socket.js';
+import { loadStoredAvatarId, storeAvatarId } from '../lib/avatars.js';
+import {
+  ensureUserProfile,
+  recordMatchScore,
+  saveUserProfileDetails,
+  subscribeAuth,
+  syncGuestMatchesToProfile,
+  type UserProfileDoc,
+} from '../lib/firebase.js';
+import { claimServerUsername } from '../lib/usernameCheck.js';
+import { isSoundMuted, setSoundMuted } from '../lib/sounds.js';
+import {
+  navigateTo,
+  onNativeRouteChange,
+  replaceRoute,
+  screenForPath,
+  usePathRoute,
+} from '../lib/router.js';
+import { isLightMode, setLightMode } from '../lib/light-mode.js';
+import type { UserGameHistoryEntry } from '../lib/cookies.js';
+import {
+  clearMatchHistoryForUser,
+  findMatchArchive,
+  loadMatchHistoryList,
+  markArchivesSyncedToProfile,
+  mergeGuestMatchesForSignedInUser,
+  recordCompletedMatchArchive,
+} from '../lib/matchArchive.js';
+import { Header } from './Header.js';
+import { SettingsPopup } from './SettingsPopup.js';
+import { LobbyScreen } from './LobbyScreen.js';
+import { GameScreen, type MatchCompleteReport } from './GameScreen.js';
+import { LandingScreen } from './screens/LandingScreen.js';
+import { NicknameScreen } from './screens/NicknameScreen.js';
+import { MenuScreen, type MenuIntent } from './screens/MenuScreen.js';
+import { MatchmakingScreen } from './screens/MatchmakingScreen.js';
+import { ProfileScreen } from './screens/ProfileScreen.js';
+import { HistoryScreen } from './screens/HistoryScreen.js';
+import { GuideScreen } from './screens/GuideScreen.js';
+
+type NavScreen =
+  | 'landing'
+  | 'nickname'
+  | 'menu'
+  | 'matchmaking'
+  | 'lobby'
+  | 'game';
+
+export function ScreenRouter() {
+  const socketRef = useRef<Socket | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [snapshot, setSnapshot] = useState<ClientSnapshot | null>(null);
+  const [myPlayerId, setMyPlayerId] = useState<string | null>(null);
+  const [lastError, setLastError] = useState<ErrorCode | null>(null);
+  const [lastEvent, setLastEvent] = useState<ServerMessage | null>(null);
+  const [sessions, setSessions] = useState<SessionHistoryItem[]>([]);
+  const [joinedRoomCodes, setJoinedRoomCodes] = useState<string[]>(() => loadJoinedRooms());
+  const route = usePathRoute();
+  const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [replayArchiveId, setReplayArchiveId] = useState<string | null>(null);
+  const [replayReturnTo, setReplayReturnTo] = useState<'history' | 'profile'>('history');
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [userProfile, setUserProfile] = useState<UserProfileDoc | null>(null);
+  const [userGameHistory, setUserGameHistory] = useState<UserGameHistoryEntry[]>(() =>
+    loadMatchHistoryList(null),
+  );
+  const [nickname, setNickname] = useState(() => loadStoredNickname());
+  const [avatarId, setAvatarId] = useState(() => loadStoredAvatarId());
+  const [muted, setMuted] = useState(() => isSoundMuted());
+  const [lightMode, setLightModeState] = useState(() => isLightMode());
+  const [hasStoredSession, setHasStoredSession] = useState(() => loadStoredSession() !== null);
+  const [inviteCode] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    const param = new URLSearchParams(window.location.search).get('room') ?? '';
+    return param.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
+  });
+
+  const mainRef = useRef<HTMLDivElement>(null);
+  const prevNavRef = useRef<NavScreen>('landing');
+  const nicknameRef = useRef(nickname);
+  const avatarIdRef = useRef(avatarId);
+  const syncingCloudIdsRef = useRef<Set<string>>(new Set());
+  const pendingRejoinRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    nicknameRef.current = nickname;
+  }, [nickname]);
+
+  useEffect(() => {
+    avatarIdRef.current = avatarId;
+  }, [avatarId]);
+
+  const syncProfileForUser = useCallback(async (user: User | null) => {
+    if (!user) {
+      setUserProfile(null);
+      setUserGameHistory(loadMatchHistoryList(null));
+      return;
+    }
+
+    const { mergedHistory, unsyncedForCloud } = mergeGuestMatchesForSignedInUser(user.uid);
+    setUserGameHistory(mergedHistory);
+
+    try {
+      const loaded = await ensureUserProfile(
+        user,
+        nicknameRef.current || user.displayName || 'Player',
+        avatarIdRef.current,
+      );
+      setUserProfile(loaded);
+      if (loaded) {
+        if (loaded.displayName) {
+          setNickname(loaded.displayName);
+          storeStoredPrefs({ nickname: loaded.displayName });
+          void claimServerUsername(loaded.displayName, nicknameRef.current);
+        }
+        if (loaded.avatarId) {
+          setAvatarId(loaded.avatarId);
+          storeAvatarId(loaded.avatarId);
+        }
+      } else if (user.displayName && !nicknameRef.current) {
+        setNickname(user.displayName);
+        storeStoredPrefs({ nickname: user.displayName });
+        void claimServerUsername(user.displayName, nicknameRef.current);
+      }
+
+      if (user.emailVerified && unsyncedForCloud.length > 0) {
+        const toSync = unsyncedForCloud.filter(
+          (entry) => !syncingCloudIdsRef.current.has(entry.id),
+        );
+        if (toSync.length > 0) {
+          for (const entry of toSync) {
+            syncingCloudIdsRef.current.add(entry.id);
+          }
+          const syncedProfile = await syncGuestMatchesToProfile(
+            user.uid,
+            toSync.map((entry) => ({
+              score: entry.summary.score,
+              won: entry.summary.won,
+            })),
+            loaded?.displayName || nicknameRef.current || user.displayName || 'Player',
+            loaded?.avatarId || avatarIdRef.current,
+          );
+          markArchivesSyncedToProfile(toSync.map((entry) => entry.id));
+          if (syncedProfile) {
+            setUserProfile(syncedProfile);
+          }
+        }
+      }
+    } catch (error) {
+      console.error('Failed to sync user profile:', error);
+    }
+  }, []);
+
+  useEffect(() => {
+    return subscribeAuth((user) => {
+      setAuthUser(user);
+      void syncProfileForUser(user);
+    });
+  }, [syncProfileForUser]);
+
+  const pathScreen: NavScreen =
+    route.screen === 'nickname' || route.screen === 'menu' || route.screen === 'landing'
+      ? route.screen
+      : 'landing';
+
+  const isPublicSearching =
+    snapshot !== null &&
+    snapshot.roomMode === 'public' &&
+    (snapshot.phase === 'lobby' || snapshot.phase === 'countdown');
+
+  const effectiveNav: NavScreen =
+    snapshot?.phase === 'ended'
+      ? 'game'
+      : snapshot?.phase === 'running'
+        ? 'game'
+        : isPublicSearching
+          ? 'matchmaking'
+          : snapshot
+            ? 'lobby'
+            : pathScreen;
+
+  useEffect(() => {
+    const socket = connectSocket();
+    socketRef.current = socket;
+
+    socket.on('connect', () => {
+      setConnected(true);
+      send(socket, { v: PROTOCOL_VERSION, type: 'list-sessions' });
+      if (nicknameRef.current.trim().length >= 2) {
+        void claimServerUsername(nicknameRef.current);
+      }
+      const stored = loadStoredSession();
+      if (stored) {
+        setMyPlayerId(stored.playerId);
+        send(socket, {
+          v: PROTOCOL_VERSION,
+          type: 'resume-room',
+          roomCode: stored.roomCode,
+          playerId: stored.playerId,
+          resumeToken: stored.resumeToken,
+        });
+      }
+    });
+
+    socket.on('disconnect', () => {
+      setConnected(false);
+    });
+
+    onServerMessage(socket, (message: ServerMessage) => {
+      switch (message.type) {
+        case 'welcome': {
+          pendingRejoinRef.current = null;
+          const sessionPayload = {
+            roomCode: message.roomCode,
+            playerId: message.playerId,
+            resumeToken: message.resumeToken,
+          };
+          setMyPlayerId(message.playerId);
+          storeSession(sessionPayload);
+          storeRejoinSession(sessionPayload);
+          storeStoredPrefs({ roomCode: message.roomCode });
+          setJoinedRoomCodes(rememberJoinedRoom(message.roomCode));
+          setHasStoredSession(true);
+          setLastError(null);
+          setLastEvent(null);
+          break;
+        }
+        case 'room-state':
+          setSnapshot(message.snapshot);
+          break;
+        case 'session-history':
+          setSessions(message.sessions);
+          for (const item of message.sessions) {
+            if (item.status === 'over') {
+              clearRejoinSession(item.roomCode);
+            }
+          }
+          break;
+        case 'error': {
+          if (message.code === 'resume-failed') {
+            clearStoredSession();
+            setMyPlayerId(null);
+            setHasStoredSession(false);
+            const fallbackRoom = pendingRejoinRef.current;
+            if (fallbackRoom) {
+              pendingRejoinRef.current = null;
+              clearRejoinSession(fallbackRoom);
+              const safeName = nicknameRef.current.trim() || 'Player';
+              send(socket, {
+                v: PROTOCOL_VERSION,
+                type: 'join-room',
+                roomCode: fallbackRoom,
+                nickname: safeName,
+                avatarId: avatarIdRef.current,
+              });
+              break;
+            }
+          }
+          pendingRejoinRef.current = null;
+          setLastError(message.code);
+          break;
+        }
+        case 'word-accepted':
+        case 'word-rejected':
+        case 'explosion':
+        case 'word-passed':
+        case 'player-presence':
+        case 'choose-target':
+          setLastEvent(message);
+          break;
+      }
+    });
+
+    return () => {
+      socket.disconnect();
+      socketRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    function onUnload() {
+      if (snapshot) {
+        const socket = socketRef.current;
+        if (socket) {
+          socket.emit('message', {
+            v: PROTOCOL_VERSION,
+            type: 'leave-room',
+          });
+          socket.disconnect();
+        }
+        clearStoredSession();
+      }
+    }
+    window.addEventListener('beforeunload', onUnload);
+    window.addEventListener('pagehide', onUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onUnload);
+      window.removeEventListener('pagehide', onUnload);
+    };
+  }, [snapshot]);
+
+  useEffect(() => {
+    if (snapshot && !guideOpen && !historyOpen && !profileOpen && !replayArchiveId) {
+      replaceRoute(effectiveNav);
+    }
+  }, [effectiveNav, snapshot, guideOpen, historyOpen, profileOpen, replayArchiveId]);
+
+  useEffect(() => {
+    if (!snapshot) return;
+    return onNativeRouteChange(() => {
+      const screen = screenForPath(window.location.pathname);
+      const awayFromRoom =
+        screen === null ||
+        screen === 'landing' ||
+        screen === 'nickname' ||
+        screen === 'menu';
+      if (awayFromRoom) setConfirmLeaveOpen(true);
+    });
+  }, [snapshot]);
+
+  function cancelLeaveRoom() {
+    setConfirmLeaveOpen(false);
+    navigateTo(effectiveNav);
+  }
+
+  useEffect(() => {
+    if (!confirmLeaveOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setConfirmLeaveOpen(false);
+        navigateTo(effectiveNav);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [confirmLeaveOpen, effectiveNav]);
+
+  function confirmLeaveRoom() {
+    setConfirmLeaveOpen(false);
+    handleLeaveRoom();
+    navigateTo('landing');
+  }
+
+  useEffect(() => {
+    if (effectiveNav === prevNavRef.current) return;
+    prevNavRef.current = effectiveNav;
+    const heading = mainRef.current?.querySelector<HTMLElement>(
+      'main h1, main h2, main [tabindex="-1"]',
+    );
+    heading?.setAttribute('tabindex', '-1');
+    heading?.focus({ preventScroll: true });
+  }, [effectiveNav]);
+
+  function emit(message: Parameters<typeof send>[1]) {
+    const socket = socketRef.current;
+    if (!socket) return;
+    setLastError(null);
+    send(socket, message);
+  }
+
+  function toggleSound() {
+    const next = !muted;
+    setMuted(next);
+    setSoundMuted(next);
+  }
+
+  function toggleLightMode() {
+    const next = !lightMode;
+    setLightModeState(next);
+    setLightMode(next);
+  }
+
+  function handleSelectAvatar(nextAvatarId: string) {
+    setAvatarId(nextAvatarId);
+    storeAvatarId(nextAvatarId);
+    if (authUser && authUser.emailVerified) {
+      void saveUserProfileDetails(authUser.uid, {
+        displayName: nickname || authUser.displayName || 'Player',
+        avatarId: nextAvatarId,
+      })
+        .then(() => {
+          setUserProfile((prev) => (prev ? { ...prev, avatarId: nextAvatarId } : prev));
+        })
+        .catch((error) => {
+          console.error('Failed to save avatar selection:', error);
+        });
+    }
+  }
+
+  function handleNicknameUpdated(nextNickname: string) {
+    setNickname(nextNickname);
+    storeStoredPrefs({ nickname: nextNickname });
+  }
+
+  const saveArchiveReport = useCallback(
+    (result: MatchCompleteReport, syncCloud: boolean) => {
+      const s = result.snapshot;
+      const settings = s.settings;
+      const ruleParts: string[] = [];
+      if (settings.fuseSpeed !== 'standard') ruleParts.push(`${settings.fuseSpeed} fuse`);
+      if (settings.minWordLength > 3) ruleParts.push(`${settings.minWordLength}+ letters`);
+      if (settings.wordLengthMode && settings.wordLengthMode !== 'fixed') {
+        ruleParts.push(settings.wordLengthMode);
+      }
+      if (settings.syllableDifficulty !== 'standard') {
+        ruleParts.push(`${settings.syllableDifficulty} syl`);
+      }
+      if (settings.wordConstraint !== 'none') ruleParts.push(settings.wordConstraint);
+      if (settings.lifeRegainMode && settings.lifeRegainMode !== 'off') {
+        ruleParts.push('life-regain');
+      }
+
+      const orderedStandings = [...s.players]
+        .sort((a, b) => {
+          const aAlive = a.lives > 0 ? 1 : 0;
+          const bAlive = b.lives > 0 ? 1 : 0;
+          if (aAlive !== bAlive) return bAlive - aAlive;
+          if (b.score !== a.score) return b.score - a.score;
+          return b.lives - a.lives;
+        })
+        .map((p) => ({
+          name: p.nickname,
+          score: p.score,
+          lives: Math.max(0, p.lives),
+          isBot: p.isBot,
+          ...(p.isBot && p.botGradeLabel ? { botLabel: p.botGradeLabel } : {}),
+        }));
+
+      const entryId = result.archiveId || `${s.roomCode}-${Date.now()}`;
+      const { history } = recordCompletedMatchArchive({
+        summary: {
+          id: entryId,
+          roomCode: s.roomCode,
+          roomMode: s.roomMode,
+          playedAt: Date.now(),
+          durationSec: result.durationSec,
+          score: result.score,
+          won: result.won,
+          rank: result.rank,
+          totalPlayers: result.totalPlayers,
+          botCount: result.botCount,
+          livesLeft: result.livesLeft,
+          rounds: result.rounds,
+          wordsPlayed: result.wordsPlayed,
+          ...(result.inProgress ? { inProgress: true } : {}),
+          ...(result.bestWord ? { bestWord: result.bestWord } : {}),
+          ...(result.bestWordPts !== undefined ? { bestWordPts: result.bestWordPts } : {}),
+          ...(result.winnerName ? { winnerName: result.winnerName } : {}),
+          constraints: ruleParts.length > 0 ? ruleParts.join(' · ') : 'Classic',
+          standings: orderedStandings,
+        },
+        snapshot: s,
+        wordLog: result.wordLog,
+        myPlayerId,
+        uid: authUser?.uid ?? null,
+        syncedToProfile: false,
+      });
+      setUserGameHistory(history);
+
+      if (!syncCloud || result.inProgress || !authUser || !authUser.emailVerified) return;
+      if (syncingCloudIdsRef.current.has(entryId)) return;
+      syncingCloudIdsRef.current.add(entryId);
+      void recordMatchScore(authUser.uid, {
+        score: result.score,
+        won: result.won,
+        fallbackName: nicknameRef.current || authUser.displayName || 'Player',
+        fallbackAvatarId: avatarIdRef.current,
+      })
+        .then((updated) => {
+          markArchivesSyncedToProfile([entryId]);
+          if (updated) setUserProfile(updated);
+        })
+        .catch((error) => {
+          syncingCloudIdsRef.current.delete(entryId);
+          console.error('Failed to record match score:', error);
+        });
+    },
+    [authUser, myPlayerId],
+  );
+
+  const handleMatchSnapshotUpdate = useCallback(
+    (result: MatchCompleteReport) => {
+      saveArchiveReport(result, false);
+    },
+    [saveArchiveReport],
+  );
+
+  const handleMatchComplete = useCallback(
+    (result: MatchCompleteReport) => {
+      saveArchiveReport(result, true);
+    },
+    [saveArchiveReport],
+  );
+
+  function handleLeaveRoom() {
+    setGuideOpen(false);
+    setHistoryOpen(false);
+    setReplayArchiveId(null);
+    emit({ v: PROTOCOL_VERSION, type: 'leave-room' });
+    clearStoredSession();
+    setHasStoredSession(false);
+    setLastEvent(null);
+    setSnapshot(null);
+    setMyPlayerId(null);
+    navigateTo('menu');
+  }
+
+  function handleLeaveMatch() {
+    setGuideOpen(false);
+    setHistoryOpen(false);
+    setReplayArchiveId(null);
+    emit({ v: PROTOCOL_VERSION, type: 'leave-match' });
+    clearStoredSession();
+    setHasStoredSession(false);
+    setLastEvent(null);
+    setSnapshot(null);
+    setMyPlayerId(null);
+    navigateTo('menu');
+  }
+
+  function handleNicknameContinue(nextNickname: string) {
+    setNickname(nextNickname);
+    storeStoredPrefs({ nickname: nextNickname });
+    navigateTo('menu');
+  }
+
+  function handleRejoinSession(targetRoomCode: string) {
+    const safeName = nickname.trim() || 'Player';
+    const normalized = targetRoomCode.trim().toUpperCase();
+    setGuideOpen(false);
+    setHistoryOpen(false);
+    setProfileOpen(false);
+    setReplayArchiveId(null);
+    if (snapshot && snapshot.roomCode === normalized) {
+      return;
+    }
+    if (snapshot) {
+      emit({ v: PROTOCOL_VERSION, type: 'leave-room' });
+      clearStoredSession();
+      setHasStoredSession(false);
+      setLastEvent(null);
+      setSnapshot(null);
+      setMyPlayerId(null);
+    }
+    storeStoredPrefs({ roomCode: normalized });
+    const rejoinCreds = loadRejoinSession(normalized);
+    if (rejoinCreds) {
+      pendingRejoinRef.current = normalized;
+      setMyPlayerId(rejoinCreds.playerId);
+      storeSession(rejoinCreds);
+      emit({
+        v: PROTOCOL_VERSION,
+        type: 'resume-room',
+        roomCode: rejoinCreds.roomCode,
+        playerId: rejoinCreds.playerId,
+        resumeToken: rejoinCreds.resumeToken,
+      });
+      return;
+    }
+    pendingRejoinRef.current = null;
+    emit({
+      v: PROTOCOL_VERSION,
+      type: 'join-room',
+      roomCode: normalized,
+      nickname: safeName,
+      avatarId,
+    });
+  }
+
+  function handleMenuChoose(intent: MenuIntent) {
+    const safeName = nickname.trim() || 'Player';
+    setGuideOpen(false);
+    setHistoryOpen(false);
+    setProfileOpen(false);
+    setReplayArchiveId(null);
+    switch (intent.kind) {
+      case 'quick-play':
+        emit({ v: PROTOCOL_VERSION, type: 'quick-play', nickname: safeName, avatarId });
+        break;
+      case 'create':
+        emit({ v: PROTOCOL_VERSION, type: 'create-room', nickname: safeName, avatarId });
+        break;
+      case 'join':
+        handleRejoinSession(intent.roomCode);
+        break;
+      case 'custom':
+        emit({
+          v: PROTOCOL_VERSION,
+          type: 'create-room',
+          nickname: safeName,
+          soloDefault: true,
+          avatarId,
+        });
+        break;
+    }
+  }
+
+  function onHome() {
+    setGuideOpen(false);
+    setProfileOpen(false);
+    setHistoryOpen(false);
+    setReplayArchiveId(null);
+    if (effectiveNav === 'lobby' || effectiveNav === 'game' || effectiveNav === 'matchmaking') {
+      handleLeaveRoom();
+      navigateTo('landing');
+      return;
+    }
+    navigateTo('landing');
+  }
+
+  const showingGuide =
+    guideOpen || (!snapshot && !profileOpen && !historyOpen && route.screen === 'guide');
+  const showingHistory =
+    !showingGuide && (historyOpen || (!snapshot && !profileOpen && route.screen === 'history'));
+  const replayArchive = replayArchiveId ? findMatchArchive(replayArchiveId) : null;
+
+  let screen: ReactNode;
+  if (showingGuide) {
+    screen = (
+      <GuideScreen
+        onBack={() => {
+          setGuideOpen(false);
+          if (!snapshot && route.screen === 'guide') {
+            navigateTo(nickname.trim().length >= 2 ? 'menu' : 'landing');
+          }
+        }}
+        onPlay={() => {
+          setGuideOpen(false);
+          if (snapshot) {
+            setProfileOpen(false);
+            setHistoryOpen(false);
+            return;
+          }
+          navigateTo(nickname.trim().length >= 2 ? 'menu' : 'nickname');
+        }}
+      />
+    );
+  } else if (profileOpen) {
+    screen = (
+      <ProfileScreen
+        user={authUser}
+        profile={userProfile}
+        nickname={nickname}
+        avatarId={avatarId}
+        matchHistory={userGameHistory}
+        onClearHistory={() => {
+          clearMatchHistoryForUser(authUser?.uid ?? null);
+          setUserGameHistory([]);
+        }}
+        onOpenMatchReplay={(matchId) => {
+          setReplayReturnTo('profile');
+          setProfileOpen(false);
+          setHistoryOpen(false);
+          setReplayArchiveId(matchId);
+        }}
+        onSelectAvatar={handleSelectAvatar}
+        onNicknameUpdated={handleNicknameUpdated}
+        onProfileReloaded={() => syncProfileForUser(authUser)}
+        onBack={() => setProfileOpen(false)}
+      />
+    );
+  } else if (showingHistory) {
+    screen = (
+      <HistoryScreen
+        sessions={sessions}
+        joinedRoomCodes={joinedRoomCodes}
+        currentRoomCode={snapshot?.roomCode ?? null}
+        connected={connected}
+        user={authUser}
+        matchHistory={userGameHistory}
+        onRejoin={handleRejoinSession}
+        onRefreshSessions={() => emit({ v: PROTOCOL_VERSION, type: 'list-sessions' })}
+        onClearMatchHistory={() => {
+          clearMatchHistoryForUser(authUser?.uid ?? null);
+          setUserGameHistory([]);
+        }}
+        onOpenMatchReplay={(matchId) => {
+          setReplayReturnTo('history');
+          setHistoryOpen(false);
+          setProfileOpen(false);
+          setReplayArchiveId(matchId);
+        }}
+        onOpenProfile={() => {
+          setHistoryOpen(false);
+          setProfileOpen(true);
+        }}
+        onBack={() => {
+          setHistoryOpen(false);
+          if (!snapshot && route.screen === 'history') {
+            navigateTo(nickname.trim().length >= 2 ? 'menu' : 'landing');
+          }
+        }}
+      />
+    );
+  } else if (replayArchive) {
+    screen = (
+      <GameScreen
+        snapshot={replayArchive.snapshot}
+        myPlayerId={replayArchive.myPlayerId}
+        onSubmitWord={() => {}}
+        onLeave={() => {
+          setReplayArchiveId(null);
+          if (replayReturnTo === 'profile') {
+            setProfileOpen(true);
+          } else {
+            setHistoryOpen(true);
+          }
+        }}
+        lightMode={lightMode}
+        muted={muted}
+        lastError={null}
+        lastEvent={null}
+        onSetReady={() => {}}
+        onUpdateSettings={() => {}}
+        onReturnToLobby={() => {}}
+        readOnly
+        initialWordLog={replayArchive.wordLog}
+        onBackFromReplay={() => {
+          setReplayArchiveId(null);
+          if (replayReturnTo === 'profile') {
+            setProfileOpen(true);
+          } else {
+            setHistoryOpen(true);
+          }
+        }}
+        onHomeFromReplay={onHome}
+      />
+    );
+  } else {
+    switch (effectiveNav) {
+      case 'landing':
+        screen = (
+          <LandingScreen
+            hasStoredSession={hasStoredSession}
+            inviteCode={inviteCode}
+            onPlay={() => navigateTo(nickname.trim().length >= 2 ? 'menu' : 'nickname')}
+          />
+        );
+        break;
+      case 'nickname':
+        screen = (
+          <NicknameScreen
+            connected={connected}
+            initialNickname={nickname}
+            uid={authUser?.uid ?? null}
+            avatarId={avatarId}
+            onContinue={handleNicknameContinue}
+            onBack={() => navigateTo('landing')}
+          />
+        );
+        break;
+      case 'menu':
+        screen = (
+          <MenuScreen
+            nickname={nickname}
+            avatarId={avatarId}
+            connected={connected}
+            onChoose={handleMenuChoose}
+            onChangeName={() => navigateTo('nickname')}
+            onBack={() => navigateTo('landing')}
+            onOpenHistory={() => {
+              setReplayArchiveId(null);
+              setHistoryOpen(true);
+              emit({ v: PROTOCOL_VERSION, type: 'list-sessions' });
+            }}
+            lastError={lastError}
+            initialRoomCode={inviteCode}
+            sessions={sessions}
+          />
+        );
+        break;
+      case 'matchmaking':
+        screen = snapshot ? (
+          <MatchmakingScreen
+            snapshot={snapshot}
+            myPlayerId={myPlayerId}
+            onLeave={handleLeaveRoom}
+          />
+        ) : null;
+        break;
+      case 'lobby':
+        screen = (
+          <LobbyScreen
+            snapshot={snapshot}
+            myPlayerId={myPlayerId}
+            uid={authUser?.uid ?? null}
+            connected={connected}
+            onCreate={(next) => {
+              void claimServerUsername(next, nickname);
+              setNickname(next);
+              storeStoredPrefs({ nickname: next });
+              emit({ v: PROTOCOL_VERSION, type: 'create-room', nickname: next, avatarId });
+            }}
+            onJoin={(roomCode, next) => {
+              void claimServerUsername(next, nickname);
+              setNickname(next);
+              storeStoredPrefs({ roomCode, nickname: next });
+              emit({
+                v: PROTOCOL_VERSION,
+                type: 'join-room',
+                roomCode,
+                nickname: next,
+                avatarId,
+              });
+            }}
+            onSetReady={(ready) => emit({ v: PROTOCOL_VERSION, type: 'set-ready', ready })}
+            onStartMatch={() => emit({ v: PROTOCOL_VERSION, type: 'start-match' })}
+            onAddBot={(tierId?: BotTierId) =>
+              emit({
+                v: PROTOCOL_VERSION,
+                type: 'add-bot',
+                ...(tierId ? { tierId } : {}),
+              })
+            }
+            onUpdateBotTier={(playerId, tierId) =>
+              emit({ v: PROTOCOL_VERSION, type: 'update-bot-tier', playerId, tierId })
+            }
+            onRemoveBot={(playerId) =>
+              emit({ v: PROTOCOL_VERSION, type: 'remove-bot', playerId })
+            }
+            onUpdateSettings={(settings) =>
+              emit({ v: PROTOCOL_VERSION, type: 'update-settings', ...settings })
+            }
+            onLeaveMatch={handleLeaveRoom}
+            lastError={lastError}
+          />
+        );
+        break;
+      case 'game':
+        screen = snapshot ? (
+          <GameScreen
+            snapshot={snapshot}
+            myPlayerId={myPlayerId}
+            onSubmitWord={(word, targetId) =>
+              emit({ v: PROTOCOL_VERSION, type: 'submit-word', word, targetId })
+            }
+            onChooseTarget={(targetId) =>
+              emit({ v: PROTOCOL_VERSION, type: 'choose-target', targetId })
+            }
+            onLeave={handleLeaveRoom}
+            onLeaveMatch={handleLeaveMatch}
+            lightMode={lightMode}
+            muted={muted}
+            lastError={lastError}
+            lastEvent={lastEvent}
+            onSetReady={(ready) => emit({ v: PROTOCOL_VERSION, type: 'set-ready', ready })}
+            onUpdateSettings={(settings) =>
+              emit({ v: PROTOCOL_VERSION, type: 'update-settings', ...settings })
+            }
+            onReturnToLobby={() => emit({ v: PROTOCOL_VERSION, type: 'return-to-lobby' })}
+            onMatchSnapshotUpdate={handleMatchSnapshotUpdate}
+            onMatchComplete={handleMatchComplete}
+          />
+        ) : null;
+        break;
+    }
+  }
+
+  const headerRound =
+    !showingGuide && !profileOpen && !showingHistory && replayArchive
+      ? replayArchive.snapshot.round > 0
+        ? replayArchive.snapshot.round
+        : 1
+      : !showingGuide && !profileOpen && !showingHistory && effectiveNav === 'game' && snapshot
+        ? snapshot.round > 0
+          ? snapshot.round
+          : 1
+        : null;
+
+  return (
+    <div className="fw-app" ref={mainRef}>
+      <Header
+        muted={muted}
+        onToggleSound={toggleSound}
+        lightMode={lightMode}
+        onToggleLightMode={toggleLightMode}
+        onOpenGuide={() => {
+          setProfileOpen(false);
+          setHistoryOpen(false);
+          setReplayArchiveId(null);
+          const next = !showingGuide;
+          setGuideOpen(next);
+          if (!next && !snapshot && route.screen === 'guide') {
+            navigateTo(nickname.trim().length >= 2 ? 'menu' : 'landing');
+          }
+        }}
+        guideOpen={showingGuide}
+        onOpenHistory={() => {
+          setGuideOpen(false);
+          setProfileOpen(false);
+          setReplayArchiveId(null);
+          const next = !showingHistory;
+          setHistoryOpen(next);
+          if (next) {
+            emit({ v: PROTOCOL_VERSION, type: 'list-sessions' });
+          } else if (!snapshot && route.screen === 'history') {
+            navigateTo(nickname.trim().length >= 2 ? 'menu' : 'landing');
+          }
+        }}
+        historyOpen={showingHistory}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenProfile={() => {
+          setGuideOpen(false);
+          setHistoryOpen(false);
+          setReplayArchiveId(null);
+          setProfileOpen((prev) => !prev);
+        }}
+        profileOpen={profileOpen}
+        signedIn={Boolean(authUser)}
+        avatarId={avatarId}
+        onHome={onHome}
+        round={headerRound}
+      />
+      <SettingsPopup
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        muted={muted}
+        onToggleSound={toggleSound}
+        lightMode={lightMode}
+        onToggleLightMode={toggleLightMode}
+      />
+      <div
+        key={
+          showingGuide
+            ? 'guide'
+            : profileOpen
+              ? 'profile'
+              : showingHistory
+                ? 'history'
+                : replayArchive
+                  ? `replay-${replayArchive.id}`
+                  : effectiveNav
+        }
+        className="fw-screen-transition"
+      >
+        {screen}
+      </div>
+      {confirmLeaveOpen ? (
+        <div
+          className="fw-modal-backdrop"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="fw-confirm-title"
+          aria-describedby="fw-confirm-body"
+        >
+          <div className="fw-modal-panel">
+            <h2 id="fw-confirm-title" className="fw-h2">
+              Leave the room?
+            </h2>
+            <p id="fw-confirm-body" className="fw-body">
+              You are currently in a match. Going back will leave the room and give up your seat.
+            </p>
+            <div className="fw-lobby__actions">
+              <button
+                type="button"
+                className="fw-btn fw-btn--ghost"
+                onClick={cancelLeaveRoom}
+                aria-label="Stay in the room"
+              >
+                Stay
+              </button>
+              <button
+                type="button"
+                className="fw-btn fw-btn--primary"
+                onClick={confirmLeaveRoom}
+                aria-label="Yes, leave the room"
+              >
+                Leave room
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

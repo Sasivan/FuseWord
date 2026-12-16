@@ -1,0 +1,200 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated player profile storing nickname, avatar selection, and cumulative Fuseword match statistics.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication user UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Player display nickname shown in lobbies and matches.",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "avatarId": {
+          "type": "string",
+          "description": "Identifier of the selected pre-built avatar from the avatar pack.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bestScore": {
+          "type": "number",
+          "description": "Highest single-match score achieved by the player."
+        },
+        "totalScore": {
+          "type": "number",
+          "description": "Cumulative score earned across all completed matches."
+        },
+        "matchesPlayed": {
+          "type": "number",
+          "description": "Total completed matches recorded for the player."
+        },
+        "wins": {
+          "type": "number",
+          "description": "Total match victories recorded for the player."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile document was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile or score update."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "avatarId",
+        "bestScore",
+        "totalScore",
+        "matchesPlayed",
+        "wins",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Feedback": {
+      "title": "Feedback",
+      "description": "User-submitted bug report, gameplay suggestion, or general feedback triaged by the verified admin.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication UID of the submitting user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Display nickname of the user submitting feedback.",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "authorEmail": {
+          "type": "string",
+          "description": "Verified email address of the submitting user, visible only to the author and admin.",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "category": {
+          "type": "string",
+          "enum": ["bug", "feature", "gameplay", "other"],
+          "description": "Feedback category."
+        },
+        "message": {
+          "type": "string",
+          "description": "Feedback details submitted by the player.",
+          "minLength": 5,
+          "maxLength": 1500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "reviewed", "resolved"],
+          "description": "Triage status managed by admin."
+        },
+        "adminNote": {
+          "type": "string",
+          "description": "Optional response or triage note written by the admin.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the feedback was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest feedback update."
+        }
+      },
+      "required": [
+        "uid",
+        "authorName",
+        "authorEmail",
+        "category",
+        "message",
+        "status",
+        "adminNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UsernameClaim": {
+      "title": "UsernameClaim",
+      "description": "Case-insensitive unique username reservation keyed by deterministic hash ID (u_<sha256(lowercase)>).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication UID of the account owning this username.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "usernameLower": {
+          "type": "string",
+          "description": "Lowercase normalized username.",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display casing chosen by the player.",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the username claim was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest username update."
+        }
+      },
+      "required": [
+        "uid",
+        "usernameLower",
+        "displayName",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Owner-isolated player profile and match score statistics keyed by Firebase Auth UID."
+    },
+    "/feedback/{feedbackId}": {
+      "schema": {
+        "$ref": "#/entities/Feedback"
+      },
+      "description": "Player feedback submissions isolated to creator and verified admin (sasivan177@gmail.com)."
+    },
+    "/usernames/{usernameId}": {
+      "schema": {
+        "$ref": "#/entities/UsernameClaim"
+      },
+      "description": "Unique username registry preventing duplicate usernames across verified accounts (direct get only; collection list denied)."
+    }
+  }
+}
