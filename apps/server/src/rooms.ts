@@ -21,7 +21,7 @@ export const MIN_PLAYERS_TO_START = 1;
 export const PUBLIC_MIN_PLAYERS_TO_START = 3;
 export const ROOM_CODE_LENGTH = 6;
 export const IDLE_ROOM_TTL_MS = 10 * 60 * 1000;
-export const BOT_ONLY_ROOM_TTL_MS = 60 * 1000;
+export const BOT_ONLY_ROOM_TTL_MS = 5 * 60 * 1000;
 export const USERNAME_CLAIM_TTL_MS = 24 * 60 * 60 * 1000;
 export const RESUME_TOKEN_BYTES = 32;
 const MAX_HISTORY_ENTRIES = 40;
@@ -174,7 +174,7 @@ export type RoomService = {
     lobby: Lobby,
     playerId: string,
     nowMs: number,
-    options?: { keepIfBots?: boolean },
+    options?: { keepIfBots?: boolean; keepIfRunning?: boolean },
   ): { deleted: boolean; parked?: boolean; newHostId: string | null } | undefined;
   findLobby(code: string): Lobby | undefined;
   findMember(lobby: Lobby, playerId: string): LobbyMember | undefined;
@@ -599,7 +599,7 @@ export function createRoomService(): RoomService {
     lobby: Lobby,
     playerId: string,
     nowMs: number,
-    options?: { keepIfBots?: boolean },
+    options?: { keepIfBots?: boolean; keepIfRunning?: boolean },
   ): { deleted: boolean; parked?: boolean; newHostId: string | null } | undefined {
     const member = lobby.members.get(playerId);
 
@@ -612,8 +612,12 @@ export function createRoomService(): RoomService {
     const otherConnectedHumans = members.filter(
       (candidate) => !candidate.isBot && candidate.id !== playerId && candidate.socketId !== null,
     );
+    const preservePausedSeat =
+      otherConnectedHumans.length === 0 &&
+      ((options?.keepIfBots && hasBots) ||
+        (options?.keepIfRunning && lobby.phase === 'running'));
 
-    if (options?.keepIfBots && hasBots && otherConnectedHumans.length === 0) {
+    if (preservePausedSeat) {
       if (member.socketId) {
         socketToMember.delete(member.socketId);
         member.socketId = null;

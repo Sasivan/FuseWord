@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, Loader2, Shuffle, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Shuffle } from 'lucide-react';
 import { getAvatarDataUri } from '../../lib/avatars.js';
 import {
   checkUsernameAvailability,
@@ -132,50 +132,43 @@ export function NicknameScreen({
         </div>
 
         <div className="fw-stack-sm">
-          <div className="fw-field-row">
-            <label className="fw-field-label" htmlFor="fw-nickname-entry">
-              Username (2–24 characters)
-            </label>
-            {connected && availability.badgeText ? (
-              <span className={`fw-username-badge fw-username-badge--${availability.status}`}>
-                {availability.status === 'valid' ? (
-                  <Check size={12} aria-hidden="true" />
-                ) : availability.status === 'taken' || availability.status === 'invalid' ? (
-                  <X size={12} aria-hidden="true" />
-                ) : availability.status === 'checking' ? (
-                  <Loader2 size={12} className="fw-spin" aria-hidden="true" />
-                ) : null}
-                <span>{availability.badgeText}</span>
-              </span>
-            ) : null}
-          </div>
+          <label className="fw-field-label" htmlFor="fw-nickname-entry">
+            Username (2–24 characters)
+          </label>
           <div className="fw-nickname-row">
-            <input
-              id="fw-nickname-entry"
-              className={
-                availability.status === 'valid'
-                  ? 'fw-input fw-input--valid'
-                  : availability.status === 'taken' || availability.status === 'invalid'
-                    ? 'fw-input fw-input--taken'
-                    : 'fw-input'
-              }
-              type="text"
-              value={nickname}
-              onChange={(event) => {
-                setNickname(event.target.value);
-                setSubmitError(null);
-              }}
-              placeholder="Enter a unique username"
-              required
-              minLength={2}
-              maxLength={24}
-              autoComplete="nickname"
-              autoCapitalize="none"
-              spellCheck={false}
-              inputMode="text"
-              disabled={!connected || submitting}
-              aria-describedby="fw-nickname-status"
-            />
+            <div className="fw-input-wrap">
+              <input
+                id="fw-nickname-entry"
+                className={[
+                  'fw-input',
+                  availability.status === 'valid' ? 'fw-input--valid' : '',
+                  availability.status === 'taken' || availability.status === 'invalid'
+                    ? 'fw-input--taken'
+                    : '',
+                  availability.status === 'taken' ? 'fw-input--has-tag' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+                type="text"
+                value={nickname}
+                onChange={(event) => {
+                  setNickname(event.target.value);
+                  setSubmitError(null);
+                }}
+                placeholder="Enter a unique username"
+                required
+                minLength={2}
+                maxLength={24}
+                autoComplete="nickname"
+                autoCapitalize="none"
+                spellCheck={false}
+                inputMode="text"
+                disabled={!connected || submitting}
+              />
+              {availability.status === 'taken' ? (
+                <span className="fw-input-inline-status">Taken</span>
+              ) : null}
+            </div>
             <button
               type="button"
               className="fw-icon-box-btn"
@@ -199,19 +192,11 @@ export function NicknameScreen({
           <ArrowRight size={16} aria-hidden="true" />
         </button>
 
-        <p
-          id="fw-nickname-status"
-          className={
-            submitError || availability.status === 'taken' || availability.status === 'invalid'
-              ? 'fw-small fw-username-hint--taken'
-              : availability.status === 'valid'
-                ? 'fw-small fw-username-hint--valid'
-                : 'fw-small'
-          }
-          role="status"
-        >
-          {submitError ? submitError : availability.detailText}
-        </p>
+        {submitError ? (
+          <p className="fw-small fw-username-hint--taken" role="status">
+            {submitError}
+          </p>
+        ) : null}
       </form>
     </main>
   );

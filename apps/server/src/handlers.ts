@@ -401,7 +401,7 @@ export function createLobbyHandlers(
   function detachSocketFromRoom(
     socket: Socket,
     nowMs: number,
-    detachOptions?: { keepIfBots?: boolean },
+    detachOptions?: { keepIfBots?: boolean; keepIfRunning?: boolean },
   ): void {
     const existing = service.lookupBySocket(socket.id);
     if (!existing) return;
@@ -413,14 +413,16 @@ export function createLobbyHandlers(
     const otherConnectedHumans = members.filter(
       (candidate) => !candidate.isBot && candidate.id !== member.id && candidate.socketId !== null,
     );
-    const preserveBotRoom = Boolean(
-      detachOptions?.keepIfBots && hasBots && otherConnectedHumans.length === 0,
+    const preservePausedRoom = Boolean(
+      otherConnectedHumans.length === 0 &&
+        ((detachOptions?.keepIfBots && hasBots) ||
+          (detachOptions?.keepIfRunning && lobby.phase === 'running')),
     );
 
-    if (preserveBotRoom) {
+    if (preservePausedRoom) {
       matches.get(lobby.code)?.suspendForRejoin(member.id, nowMs);
       service.unbindSocket(socket.id, nowMs);
-      service.leaveLobby(lobby, member.id, nowMs, { keepIfBots: true });
+      service.leaveLobby(lobby, member.id, nowMs, detachOptions);
       evaluateCountdown(lobby);
       broadcastSessionHistory();
       return;
@@ -862,7 +864,7 @@ export function createLobbyHandlers(
           return;
         }
 
-        detachSocketFromRoom(socket, nowMs, { keepIfBots: true });
+        detachSocketFromRoom(socket, nowMs, { keepIfBots: true, keepIfRunning: true });
         sendSessionHistory(socket);
         return;
       }

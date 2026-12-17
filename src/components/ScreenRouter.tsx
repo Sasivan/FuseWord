@@ -29,6 +29,7 @@ import {
   ensureUserProfile,
   recordMatchScore,
   saveUserProfileDetails,
+  signOutUser,
   subscribeAuth,
   syncGuestMatchesToProfile,
   type UserProfileDoc,
@@ -42,7 +43,21 @@ import {
   screenForPath,
   usePathRoute,
 } from '../lib/router.js';
-import { isLightMode, setLightMode } from '../lib/light-mode.js';
+import {
+  getTheme,
+  setTheme,
+  type AppThemeId,
+} from '../lib/light-mode.js';
+import {
+  loadOwnProfilePreferences,
+  loadSocialState,
+  respondToLobbyInvite,
+  sendLobbyInvite,
+  subscribeIncomingLobbyInvites,
+  syncMyPublicProfile,
+  type LobbyInviteItem,
+  type SocialState,
+} from '../lib/social.js';
 import type { UserGameHistoryEntry } from '../lib/cookies.js';
 import {
   clearMatchHistoryForUser,
@@ -54,6 +69,7 @@ import {
 } from '../lib/matchArchive.js';
 import { Header } from './Header.js';
 import { SettingsPopup } from './SettingsPopup.js';
+import { PlayerProfileModal, type ProfileModalTarget } from './PlayerProfileModal.js';
 import { LobbyScreen } from './LobbyScreen.js';
 import { GameScreen, type MatchCompleteReport } from './GameScreen.js';
 import { LandingScreen } from './screens/LandingScreen.js';
@@ -83,6 +99,7 @@ export function ScreenRouter() {
   const [joinedRoomCodes, setJoinedRoomCodes] = useState<string[]>(() => loadJoinedRooms());
   const route = usePathRoute();
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
+  const [inMatchGuardOpen, setInMatchGuardOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -91,13 +108,22 @@ export function ScreenRouter() {
   const [replayReturnTo, setReplayReturnTo] = useState<'history' | 'profile'>('history');
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfileDoc | null>(null);
+  const [socialState, setSocialState] = useState<SocialState>({
+    friends: [],
+    incomingRequests: [],
+    outgoingRequests: [],
+    incomingInvites: [],
+    sentInvites: [],
+  });
+  const [inspectTarget, setInspectTarget] = useState<ProfileModalTarget | null>(null);
   const [userGameHistory, setUserGameHistory] = useState<UserGameHistoryEntry[]>(() =>
     loadMatchHistoryList(null),
   );
   const [nickname, setNickname] = useState(() => loadStoredNickname());
   const [avatarId, setAvatarId] = useState(() => loadStoredAvatarId());
   const [muted, setMuted] = useState(() => isSoundMuted());
-  const [lightMode, setLightModeState] = useState(() => isLightMode());
+  const [themeId, setThemeId] = useState<AppThemeId>(() => getTheme());
+  const lightMode = themeId === 'light';
   const [hasStoredSession, setHasStoredSession] = useState(() => loadStoredSession() !== null);
   const [inviteCode] = useState(() => {
     if (typeof window === 'undefined') return '';
@@ -109,8 +135,10 @@ export function ScreenRouter() {
   const prevNavRef = useRef<NavScreen>('landing');
   const nicknameRef = useRef(nickname);
   const avatarIdRef = useRef(avatarId);
+  const authUidRef = useRef<string | null>(null);
   const syncingCloudIdsRef = useRef<Set<string>>(new Set());
   const pendingRejoinRef = useRef<string | null>(null);
+  const pendingLobbyInviteRef = useRef<{ targetUid: string; targetName: string } | null>(null);
 
   useEffect(() => {
     nicknameRef.current = nickname;
@@ -120,73 +148,114 @@ export function ScreenRouter() {
     avatarIdRef.current = avatarId;
   }, [avatarId]);
 
-  const syncProfileForUser = useCallback(async (user: User | null) => {
-    if (!user) {
-      setUserProfile(null);
-      setUserGameHistory(loadMatchHistoryList(null));
-      return;
-    }
+  useEffect(() => {
+    authUidRef.current = authUser?.uid ?? null;
+  }, [authUser?.uid]);
 
-    const { mergedHistory, unsyncedForCloud } = mergeGuestMatchesForSignedInUser(user.uid);
-    setUserGameHistory(mergedHistory);
-
-    try {
-      const loaded = await ensureUserProfile(
-        user,
-        nicknameRef.current || user.displayName || 'Player',
-        avatarIdRef.current,
-      );
-      setUserProfile(loaded);
-      if (loaded) {
-        if (loaded.displayName) {
-          setNickname(loaded.displayName);
-          storeStoredPrefs({ nickname: loaded.displayName });
-          void claimServerUsername(loaded.displayName, nicknameRef.current);
-        }
-        if (loaded.avatarId) {
-          setAvatarId(loaded.avatarId);
-          storeAvatarId(loaded.avatarId);
-        }
-      } else if (user.displayName && !nicknameRef.current) {
-        setNickname(user.displayName);
-        storeStoredPrefs({ nickname: user.displayName });
-        void claimServerUsername(user.displayName, nicknameRef.current);
-      }
-
-      if (user.emailVerified && unsyncedForCloud.length > 0) {
-        const toSync = unsyncedForCloud.filter(
-          (entry) => !syncingCloudIdsRef.current.has(entry.id),
-        );
-        if (toSync.length > 0) {
-          for (const entry of toSync) {
-            syncingCloudIdsRef.current.add(entry.id);
-          }
-          const syncedProfile = await syncGuestMatchesToProfile(
-            user.uid,
-            toSync.map((entry) => ({
-              score: entry.summary.score,
-              won: entry.summary.won,
-            })),
-            loaded?.displayName || nicknameRef.current || user.displayName || 'Player',
-            loaded?.avatarId || avatarIdRef.current,
-          );
-          markArchivesSyncedToProfile(toSync.map((entry) => entry.id));
-          if (syncedProfile) {
-            setUserProfile(syncedProfile);
-          }
-        }
-      }
-    } catch (error) {
-      console.error('Failed to sync user profile:', error);
-    }
+  const refreshSocialState = useCallback(async (uidOverride?: string | null) => {
+    const uid = uidOverride !== undefined ? uidOverride : authUidRef.current;
+    const next = await loadSocialState(uid);
+    setSocialState(next);
   }, []);
 
+  const syncProfileForUser = useCallback(
+    async (user: User | null) => {
+      if (!user) {
+        setUserProfile(null);
+        setUserGameHistory(loadMatchHistoryList(null));
+        await refreshSocialState(null);
+        return;
+      }
+
+      const { mergedHistory, unsyncedForCloud } = mergeGuestMatchesForSignedInUser(user.uid);
+      setUserGameHistory(mergedHistory);
+
+      try {
+        const loaded = await ensureUserProfile(
+          user,
+          nicknameRef.current || user.displayName || 'Player',
+          avatarIdRef.current,
+        );
+        setUserProfile(loaded);
+        if (loaded) {
+          if (loaded.displayName) {
+            setNickname(loaded.displayName);
+            storeStoredPrefs({ nickname: loaded.displayName });
+            void claimServerUsername(loaded.displayName, nicknameRef.current);
+          }
+          if (loaded.avatarId) {
+            setAvatarId(loaded.avatarId);
+            storeAvatarId(loaded.avatarId);
+          }
+          if (user.emailVerified) {
+            const prefs = loadOwnProfilePreferences(user.uid);
+            void syncMyPublicProfile({
+              profile: loaded,
+              bio: prefs.bio,
+              favoriteMode: prefs.favoriteMode,
+            }).catch(() => {});
+          }
+        } else if (user.displayName && !nicknameRef.current) {
+          setNickname(user.displayName);
+          storeStoredPrefs({ nickname: user.displayName });
+          void claimServerUsername(user.displayName, nicknameRef.current);
+        }
+
+        if (user.emailVerified && unsyncedForCloud.length > 0) {
+          const toSync = unsyncedForCloud.filter(
+            (entry) => !syncingCloudIdsRef.current.has(entry.id),
+          );
+          if (toSync.length > 0) {
+            for (const entry of toSync) {
+              syncingCloudIdsRef.current.add(entry.id);
+            }
+            const syncedProfile = await syncGuestMatchesToProfile(
+              user.uid,
+              toSync.map((entry) => ({
+                score: entry.summary.score,
+                won: entry.summary.won,
+              })),
+              loaded?.displayName || nicknameRef.current || user.displayName || 'Player',
+              loaded?.avatarId || avatarIdRef.current,
+            );
+            markArchivesSyncedToProfile(toSync.map((entry) => entry.id));
+            if (syncedProfile) {
+              setUserProfile(syncedProfile);
+              const prefs = loadOwnProfilePreferences(user.uid);
+              void syncMyPublicProfile({
+                profile: syncedProfile,
+                bio: prefs.bio,
+                favoriteMode: prefs.favoriteMode,
+              }).catch(() => {});
+            }
+          }
+        }
+      } catch (error) {
+        console.error('Failed to sync user profile:', error);
+      } finally {
+        await refreshSocialState(user.uid);
+      }
+    },
+    [refreshSocialState],
+  );
+
   useEffect(() => {
+    void refreshSocialState(null);
     return subscribeAuth((user) => {
       setAuthUser(user);
       void syncProfileForUser(user);
     });
-  }, [syncProfileForUser]);
+  }, [syncProfileForUser, refreshSocialState]);
+
+  useEffect(() => {
+    return subscribeIncomingLobbyInvites(
+      authUser?.uid ?? null,
+      Boolean(authUser?.emailVerified),
+      (incomingInvites) => {
+        setSocialState((prev) => ({ ...prev, incomingInvites }));
+      },
+    );
+  }, [authUser?.uid, authUser?.emailVerified]);
 
   const pathScreen: NavScreen =
     route.screen === 'nickname' || route.screen === 'menu' || route.screen === 'landing'
@@ -253,6 +322,21 @@ export function ScreenRouter() {
           setHasStoredSession(true);
           setLastError(null);
           setLastEvent(null);
+          const pendingInvite = pendingLobbyInviteRef.current;
+          if (pendingInvite) {
+            pendingLobbyInviteRef.current = null;
+            setProfileOpen(false);
+            setInspectTarget(null);
+            void sendLobbyInvite({
+              myUid: authUidRef.current,
+              myName: nicknameRef.current || 'Player',
+              myAvatarId: avatarIdRef.current,
+              targetUid: pendingInvite.targetUid,
+              targetName: pendingInvite.targetName,
+              roomCode: message.roomCode,
+              modeLabel: 'Private Lobby',
+            }).then(() => refreshSocialState());
+          }
           break;
         }
         case 'room-state':
@@ -305,7 +389,7 @@ export function ScreenRouter() {
       socket.disconnect();
       socketRef.current = null;
     };
-  }, []);
+  }, [refreshSocialState]);
 
   useEffect(() => {
     function onUnload() {
@@ -394,10 +478,9 @@ export function ScreenRouter() {
     setSoundMuted(next);
   }
 
-  function toggleLightMode() {
-    const next = !lightMode;
-    setLightModeState(next);
-    setLightMode(next);
+  function handleSelectTheme(nextTheme: AppThemeId) {
+    setThemeId(nextTheme);
+    setTheme(nextTheme);
   }
 
   function handleSelectAvatar(nextAvatarId: string) {
@@ -498,7 +581,15 @@ export function ScreenRouter() {
       })
         .then((updated) => {
           markArchivesSyncedToProfile([entryId]);
-          if (updated) setUserProfile(updated);
+          if (updated) {
+            setUserProfile(updated);
+            const prefs = loadOwnProfilePreferences(authUser.uid);
+            void syncMyPublicProfile({
+              profile: updated,
+              bio: prefs.bio,
+              favoriteMode: prefs.favoriteMode,
+            }).catch(() => {});
+          }
         })
         .catch((error) => {
           syncingCloudIdsRef.current.delete(entryId);
@@ -535,9 +626,10 @@ export function ScreenRouter() {
     navigateTo('menu');
   }
 
-  function handleLeaveMatch() {
+  function handleLeaveMatch(openHistoryAfter = false) {
     setGuideOpen(false);
-    setHistoryOpen(false);
+    setProfileOpen(false);
+    setInMatchGuardOpen(false);
     setReplayArchiveId(null);
     emit({ v: PROTOCOL_VERSION, type: 'leave-match' });
     clearStoredSession();
@@ -545,7 +637,13 @@ export function ScreenRouter() {
     setLastEvent(null);
     setSnapshot(null);
     setMyPlayerId(null);
-    navigateTo('menu');
+    if (openHistoryAfter) {
+      setHistoryOpen(true);
+      emit({ v: PROTOCOL_VERSION, type: 'list-sessions' });
+    } else {
+      setHistoryOpen(false);
+      navigateTo('menu');
+    }
   }
 
   function handleNicknameContinue(nextNickname: string) {
@@ -625,7 +723,44 @@ export function ScreenRouter() {
     }
   }
 
+  async function handleInviteToLobby(targetUid: string, targetName: string) {
+    if (snapshot?.roomCode) {
+      await sendLobbyInvite({
+        myUid: authUser?.uid ?? null,
+        myName: nickname || authUser?.displayName || 'Player',
+        myAvatarId: avatarId,
+        targetUid,
+        targetName,
+        roomCode: snapshot.roomCode,
+        modeLabel: snapshot.roomMode === 'public' ? 'Random Room' : 'Private Lobby',
+      });
+      await refreshSocialState();
+      return;
+    }
+
+    pendingLobbyInviteRef.current = { targetUid, targetName };
+    const safeName = nickname.trim() || 'Player';
+    emit({
+      v: PROTOCOL_VERSION,
+      type: 'create-room',
+      nickname: safeName,
+      avatarId,
+    });
+  }
+
+  async function handleAcceptLobbyInvite(invite: LobbyInviteItem) {
+    await respondToLobbyInvite(invite, 'accepted');
+    await refreshSocialState();
+    handleRejoinSession(invite.roomCode);
+  }
+
+  const inActiveMatch = Boolean(snapshot && snapshot.phase === 'running');
+
   function onHome() {
+    if (inActiveMatch) {
+      setInMatchGuardOpen(true);
+      return;
+    }
     setGuideOpen(false);
     setProfileOpen(false);
     setHistoryOpen(false);
@@ -639,10 +774,14 @@ export function ScreenRouter() {
   }
 
   const showingGuide =
-    guideOpen || (!snapshot && !profileOpen && !historyOpen && route.screen === 'guide');
+    !inActiveMatch &&
+    (guideOpen || (!snapshot && !profileOpen && !historyOpen && route.screen === 'guide'));
   const showingHistory =
-    !showingGuide && (historyOpen || (!snapshot && !profileOpen && route.screen === 'history'));
-  const replayArchive = replayArchiveId ? findMatchArchive(replayArchiveId) : null;
+    !inActiveMatch &&
+    !showingGuide &&
+    (historyOpen || (!snapshot && !profileOpen && route.screen === 'history'));
+  const showingProfile = !inActiveMatch && profileOpen;
+  const replayArchive = !inActiveMatch && replayArchiveId ? findMatchArchive(replayArchiveId) : null;
 
   let screen: ReactNode;
   if (showingGuide) {
@@ -665,7 +804,7 @@ export function ScreenRouter() {
         }}
       />
     );
-  } else if (profileOpen) {
+  } else if (showingProfile) {
     screen = (
       <ProfileScreen
         user={authUser}
@@ -673,6 +812,12 @@ export function ScreenRouter() {
         nickname={nickname}
         avatarId={avatarId}
         matchHistory={userGameHistory}
+        currentRoomCode={snapshot?.roomCode ?? null}
+        social={socialState}
+        onRefreshSocial={() => refreshSocialState()}
+        onOpenPlayerModal={(target) => setInspectTarget(target)}
+        onInviteToLobby={handleInviteToLobby}
+        onAcceptLobbyInvite={handleAcceptLobbyInvite}
         onClearHistory={() => {
           clearMatchHistoryForUser(authUser?.uid ?? null);
           setUserGameHistory([]);
@@ -764,6 +909,12 @@ export function ScreenRouter() {
             hasStoredSession={hasStoredSession}
             inviteCode={inviteCode}
             onPlay={() => navigateTo(nickname.trim().length >= 2 ? 'menu' : 'nickname')}
+            onOpenGuide={() => {
+              setProfileOpen(false);
+              setHistoryOpen(false);
+              setReplayArchiveId(null);
+              setGuideOpen(true);
+            }}
           />
         );
         break;
@@ -852,6 +1003,7 @@ export function ScreenRouter() {
               emit({ v: PROTOCOL_VERSION, type: 'update-settings', ...settings })
             }
             onLeaveMatch={handleLeaveRoom}
+            onInspectPlayer={(target) => setInspectTarget(target)}
             lastError={lastError}
           />
         );
@@ -868,16 +1020,19 @@ export function ScreenRouter() {
               emit({ v: PROTOCOL_VERSION, type: 'choose-target', targetId })
             }
             onLeave={handleLeaveRoom}
-            onLeaveMatch={handleLeaveMatch}
+            onLeaveMatch={() => handleLeaveMatch(false)}
             lightMode={lightMode}
             muted={muted}
             lastError={lastError}
             lastEvent={lastEvent}
             onSetReady={(ready) => emit({ v: PROTOCOL_VERSION, type: 'set-ready', ready })}
+            onStartMatch={() => emit({ v: PROTOCOL_VERSION, type: 'start-match' })}
             onUpdateSettings={(settings) =>
               emit({ v: PROTOCOL_VERSION, type: 'update-settings', ...settings })
             }
             onReturnToLobby={() => emit({ v: PROTOCOL_VERSION, type: 'return-to-lobby' })}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onInspectPlayer={(target) => setInspectTarget(target)}
             onMatchSnapshotUpdate={handleMatchSnapshotUpdate}
             onMatchComplete={handleMatchComplete}
           />
@@ -887,24 +1042,31 @@ export function ScreenRouter() {
   }
 
   const headerRound =
-    !showingGuide && !profileOpen && !showingHistory && replayArchive
+    !showingGuide && !showingProfile && !showingHistory && replayArchive
       ? replayArchive.snapshot.round > 0
         ? replayArchive.snapshot.round
         : 1
-      : !showingGuide && !profileOpen && !showingHistory && effectiveNav === 'game' && snapshot
+      : !showingGuide && !showingProfile && !showingHistory && effectiveNav === 'game' && snapshot
         ? snapshot.round > 0
           ? snapshot.round
           : 1
         : null;
+
+  const socialBadgeCount =
+    socialState.incomingRequests.length + socialState.incomingInvites.length;
 
   return (
     <div className="fw-app" ref={mainRef}>
       <Header
         muted={muted}
         onToggleSound={toggleSound}
-        lightMode={lightMode}
-        onToggleLightMode={toggleLightMode}
+        themeId={themeId}
+        onSelectTheme={handleSelectTheme}
         onOpenGuide={() => {
+          if (inActiveMatch) {
+            setInMatchGuardOpen(true);
+            return;
+          }
           setProfileOpen(false);
           setHistoryOpen(false);
           setReplayArchiveId(null);
@@ -916,6 +1078,10 @@ export function ScreenRouter() {
         }}
         guideOpen={showingGuide}
         onOpenHistory={() => {
+          if (inActiveMatch) {
+            setInMatchGuardOpen(true);
+            return;
+          }
           setGuideOpen(false);
           setProfileOpen(false);
           setReplayArchiveId(null);
@@ -930,30 +1096,54 @@ export function ScreenRouter() {
         historyOpen={showingHistory}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenProfile={() => {
+          if (inActiveMatch) {
+            setInMatchGuardOpen(true);
+            return;
+          }
           setGuideOpen(false);
           setHistoryOpen(false);
           setReplayArchiveId(null);
           setProfileOpen((prev) => !prev);
         }}
-        profileOpen={profileOpen}
+        profileOpen={showingProfile}
         signedIn={Boolean(authUser)}
         avatarId={avatarId}
+        onSignOut={() => {
+          if (inActiveMatch) {
+            setInMatchGuardOpen(true);
+            return;
+          }
+          void signOutUser();
+        }}
         onHome={onHome}
         round={headerRound}
+        inActiveMatch={inActiveMatch}
+        socialBadgeCount={socialBadgeCount}
       />
       <SettingsPopup
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         muted={muted}
         onToggleSound={toggleSound}
-        lightMode={lightMode}
-        onToggleLightMode={toggleLightMode}
+        themeId={themeId}
+        onSelectTheme={handleSelectTheme}
+      />
+      <PlayerProfileModal
+        target={inspectTarget}
+        myUid={authUser?.uid ?? null}
+        myName={nickname || authUser?.displayName || 'Player'}
+        myAvatarId={avatarId}
+        currentRoomCode={snapshot?.roomCode ?? null}
+        social={socialState}
+        onSocialUpdated={() => refreshSocialState()}
+        onInviteToLobby={handleInviteToLobby}
+        onClose={() => setInspectTarget(null)}
       />
       <div
         key={
           showingGuide
             ? 'guide'
-            : profileOpen
+            : showingProfile
               ? 'profile'
               : showingHistory
                 ? 'history'
@@ -965,6 +1155,40 @@ export function ScreenRouter() {
       >
         {screen}
       </div>
+      {inMatchGuardOpen ? (
+        <div
+          className="fw-modal-backdrop"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="fw-matchguard-title"
+          aria-describedby="fw-matchguard-body"
+        >
+          <div className="fw-modal-panel">
+            <h2 id="fw-matchguard-title" className="fw-h2">
+              Quit active match?
+            </h2>
+            <p id="fw-matchguard-body" className="fw-body">
+              You cannot switch to Guide, Profile, or other pages while a round is live. Quit the match first — you can rejoin from History while the room stays open.
+            </p>
+            <div className="fw-lobby__actions">
+              <button
+                type="button"
+                className="fw-btn fw-btn--ghost"
+                onClick={() => setInMatchGuardOpen(false)}
+              >
+                Stay in Match
+              </button>
+              <button
+                type="button"
+                className="fw-btn fw-btn--primary"
+                onClick={() => handleLeaveMatch(true)}
+              >
+                Quit to History
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       {confirmLeaveOpen ? (
         <div
           className="fw-modal-backdrop"

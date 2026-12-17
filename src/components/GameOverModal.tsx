@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -11,25 +11,39 @@ import {
 import type { ClientSnapshot, RoomSettings } from '@fuseword/protocol';
 import { getAvatarDataUri } from '../lib/avatars.js';
 import { MatchRulesEditor } from './MatchRulesEditor.js';
+import type { ProfileModalTarget } from './PlayerProfileModal.js';
 
 type GameOverModalProps = {
   snapshot: ClientSnapshot;
   myPlayerId: string | null;
   onSetReady: (ready: boolean) => void;
+  onStartMatch?: () => void;
   onUpdateSettings: (settings: RoomSettings) => void;
   onReturnToLobby: () => void;
   onLeaveRoom: () => void;
+  onInspectPlayer?: (target: ProfileModalTarget) => void;
 };
 
 export function GameOverModal({
   snapshot,
   myPlayerId,
   onSetReady,
+  onStartMatch,
   onUpdateSettings,
   onReturnToLobby,
   onLeaveRoom,
+  onInspectPlayer,
 }: GameOverModalProps) {
   const [view, setView] = useState<'results' | 'settings'>('results');
+  const clickTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (clickTimerRef.current !== null) {
+        window.clearTimeout(clickTimerRef.current);
+      }
+    };
+  }, []);
 
   const players = snapshot.players;
   const me = players.find((p) => p.id === myPlayerId) ?? null;
@@ -63,49 +77,28 @@ export function GameOverModal({
       ? `${countdownDuration}:${snapshot.round}:${readyCount}`
       : null;
 
-  const [countdownState, setCountdownState] = useState<{
-    key: string;
-    left: number;
-  } | null>(null);
-
-  useEffect(() => {
-    if (armingKey === null || countdownDuration === null) {
-      return;
+  function handlePlayClick() {
+    if (clickTimerRef.current !== null) {
+      window.clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
     }
-    const startedAt = Date.now();
-    const initTimer = window.setTimeout(() => {
-      setCountdownState({
-        key: armingKey,
-        left: Math.ceil(countdownDuration / 1000),
-      });
-    }, 0);
+    clickTimerRef.current = window.setTimeout(() => {
+      clickTimerRef.current = null;
+      onSetReady(!(me?.ready ?? false));
+    }, 210);
+  }
 
-    const interval = window.setInterval(() => {
-      const elapsed = Math.max(0, Date.now() - startedAt);
-      const remaining = Math.max(0, countdownDuration - elapsed);
-      const nextSec = Math.ceil(remaining / 1000);
-      setCountdownState((prev) =>
-        prev && prev.key === armingKey && prev.left === nextSec
-          ? prev
-          : { key: armingKey, left: nextSec },
-      );
-      if (remaining <= 0) {
-        window.clearInterval(interval);
-      }
-    }, 100);
-
-    return () => {
-      window.clearTimeout(initTimer);
-      window.clearInterval(interval);
-    };
-  }, [armingKey, countdownDuration]);
-
-  const countLeft =
-    armingKey !== null && countdownState?.key === armingKey
-      ? countdownState.left
-      : armingKey !== null && countdownDuration !== null
-        ? Math.ceil(countdownDuration / 1000)
-        : null;
+  function handlePlayDoubleClick() {
+    if (clickTimerRef.current !== null) {
+      window.clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+    }
+    if (isHost && onStartMatch) {
+      onStartMatch();
+    } else {
+      onSetReady(!(me?.ready ?? false));
+    }
+  }
 
   return (
     <div
@@ -226,7 +219,27 @@ export function GameOverModal({
                       />
                       <div className="fw-gameover-row__names">
                         <span className="fw-gameover-row__name">
-                          {player.nickname}
+                          {onInspectPlayer ? (
+                            <button
+                              type="button"
+                              className="fw-player-link"
+                              onClick={() =>
+                                onInspectPlayer({
+                                  nickname: player.nickname,
+                                  avatarId: player.avatarId,
+                                  isBot: player.isBot,
+                                  botGradeLabel: player.botGradeLabel,
+                                  botRating: player.botRating,
+                                  score: player.score,
+                                  lives: player.lives,
+                                })
+                              }
+                            >
+                              {player.nickname}
+                            </button>
+                          ) : (
+                            player.nickname
+                          )}
                           {player.id === myPlayerId ? ' (You)' : ''}
                           {player.isHost ? <Crown size={12} aria-label="Host" /> : null}
                         </span>
@@ -261,34 +274,71 @@ export function GameOverModal({
             <div className="fw-gameover-bar" role="status" aria-live="polite">
               {me ? (
                 <div className="fw-ready-inline">
-                  <button
-                    type="button"
+                  <div
                     className={
-                      me.ready
-                        ? 'fw-icon-box-btn fw-icon-box-btn--active'
-                        : 'fw-icon-box-btn'
+                      isArming
+                        ? 'fw-play-timer-wrap fw-play-timer-wrap--arming'
+                        : 'fw-play-timer-wrap'
                     }
-                    aria-pressed={me.ready}
-                    aria-label={me.ready ? 'Cancel ready' : 'Ready for rematch'}
-                    title={me.ready ? 'Ready (click to cancel)' : 'Ready for rematch'}
-                    onClick={() => onSetReady(!me.ready)}
                   >
-                    <Check size={16} aria-hidden="true" />
-                  </button>
+                    {isArming && countdownDuration !== null ? (
+                      <svg
+                        key={armingKey ?? 'rematch-arming'}
+                        className="fw-play-timer-svg"
+                        viewBox="0 0 132 44"
+                        preserveAspectRatio="none"
+                        aria-hidden="true"
+                      >
+                        <rect
+                          x="2"
+                          y="2"
+                          width="128"
+                          height="40"
+                          rx="8"
+                          className="fw-play-timer-track"
+                        />
+                        <rect
+                          x="2"
+                          y="2"
+                          width="128"
+                          height="40"
+                          rx="8"
+                          pathLength={100}
+                          className="fw-play-timer-fill"
+                          style={{ animationDuration: `${countdownDuration}ms` }}
+                        />
+                      </svg>
+                    ) : null}
+                    <button
+                      type="button"
+                      className={
+                        me.ready
+                          ? 'fw-play-box fw-play-box--sm fw-play-box--active'
+                          : 'fw-play-box fw-play-box--sm'
+                      }
+                      aria-pressed={me.ready}
+                      aria-label={
+                        me.ready
+                          ? `Rematch armed (${readyCount} of ${totalCount} ready). Click to cancel${isHost ? ', double-click to start immediately' : ''}`
+                          : `Play rematch (${readyCount} of ${totalCount} ready). Click to arm seat${isHost ? ', double-click to start immediately' : ''}`
+                      }
+                      title={
+                        isHost
+                          ? 'Click to ready/unready · Double-click to start rematch immediately'
+                          : 'Click to ready/unready for rematch'
+                      }
+                      onClick={handlePlayClick}
+                      onDoubleClick={handlePlayDoubleClick}
+                    >
+                      <span>Play</span>
+                    </button>
+                  </div>
                   <span
                     className="fw-ready-ratio fw-mono"
                     aria-label={`${readyCount} of ${totalCount} ready`}
                   >
                     {readyCount}/{totalCount}
                   </span>
-                  {isArming ? (
-                    <span
-                      className="fw-countdown-num fw-mono"
-                      aria-label={`Rematch starting in ${countLeft ?? 5} seconds`}
-                    >
-                      {countLeft ?? 5}s
-                    </span>
-                  ) : null}
                 </div>
               ) : null}
 

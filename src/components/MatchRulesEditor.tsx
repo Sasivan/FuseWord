@@ -511,6 +511,7 @@ export function MatchRulesEditor({
       onUpdateSettings({
         ...settings,
         maxPlayers: 2,
+        allowLateJoin: false,
         timeoutDestination: settings.timeoutDestination === 'stay' ? 'next' : settings.timeoutDestination,
       });
     } else {
@@ -743,50 +744,60 @@ export function MatchRulesEditor({
               options={seatsOptions}
               onCommit={(val) => {
                 if (val !== null) {
-                  onUpdateSettings({ ...settings, maxPlayers: val });
+                  onUpdateSettings({
+                    ...settings,
+                    maxPlayers: val,
+                    allowLateJoin: val < 3 ? false : settings.allowLateJoin,
+                    timeoutDestination:
+                      val === 1
+                        ? 'stay'
+                        : settings.timeoutDestination === 'stay'
+                          ? 'next'
+                          : settings.timeoutDestination,
+                  });
                 }
               }}
             />
 
-            {scope === 'party' ? (
-              <div className="fw-rule-field">
-                <label className="fw-rule-field__label" htmlFor="fw-rule-latejoin">
-                  Rejoin
-                </label>
-                <CustomSelect
-                  id="fw-rule-latejoin"
-                  ariaLabel="Rejoin"
-                  value={settings.allowLateJoin ? 'open' : 'locked'}
-                  options={LATE_JOIN_OPTIONS}
-                  onChange={(val) =>
-                    onUpdateSettings({
-                      ...settings,
-                      allowLateJoin: val === 'open',
-                    })
-                  }
-                />
-              </div>
-            ) : null}
+            <div className={scope !== 'party' ? 'fw-rule-field fw-rule-field--blocked' : 'fw-rule-field'}>
+              <label className="fw-rule-field__label" htmlFor="fw-rule-latejoin">
+                Rejoin
+              </label>
+              <CustomSelect
+                id="fw-rule-latejoin"
+                ariaLabel="Rejoin"
+                value={scope === 'party' && settings.allowLateJoin ? 'open' : 'locked'}
+                disabled={scope !== 'party'}
+                title={scope !== 'party' ? 'Available in 3–8 seat Group rooms' : undefined}
+                options={LATE_JOIN_OPTIONS}
+                onChange={(val) =>
+                  onUpdateSettings({
+                    ...settings,
+                    allowLateJoin: val === 'open',
+                  })
+                }
+              />
+            </div>
 
-            {scope !== 'solo' ? (
-              <div className="fw-rule-field fw-rule-field--full">
-                <label className="fw-rule-field__label" htmlFor="fw-rule-timeout">
-                  Timeout
-                </label>
-                <CustomSelect
-                  id="fw-rule-timeout"
-                  ariaLabel="Timeout"
-                  value={settings.timeoutDestination ?? 'next'}
-                  options={TIMEOUT_OPTIONS}
-                  onChange={(val) =>
-                    onUpdateSettings({
-                      ...settings,
-                      timeoutDestination: val as TimeoutDestination,
-                    })
-                  }
-                />
-              </div>
-            ) : null}
+            <div className={scope === 'solo' ? 'fw-rule-field fw-rule-field--blocked' : 'fw-rule-field'}>
+              <label className="fw-rule-field__label" htmlFor="fw-rule-timeout">
+                Timeout
+              </label>
+              <CustomSelect
+                id="fw-rule-timeout"
+                ariaLabel="Timeout"
+                value={scope === 'solo' ? 'stay' : (settings.timeoutDestination ?? 'next')}
+                disabled={scope === 'solo'}
+                title={scope === 'solo' ? 'Fixed to Same Player in 1P Solo' : undefined}
+                options={TIMEOUT_OPTIONS}
+                onChange={(val) =>
+                  onUpdateSettings({
+                    ...settings,
+                    timeoutDestination: val as TimeoutDestination,
+                  })
+                }
+              />
+            </div>
           </>
         ) : (
           <>
@@ -842,20 +853,20 @@ export function MatchRulesEditor({
                 {settings.maxPlayers} {settings.maxPlayers === 1 ? 'seat' : 'seats'}
               </span>
             </div>
-            {scope === 'party' ? (
-              <div className="fw-rule-field">
-                <span className="fw-rule-field__label">Rejoin</span>
-                <span className="fw-rule-field__value">{settings.allowLateJoin ? 'Open' : 'Locked'}</span>
-              </div>
-            ) : null}
-            {scope !== 'solo' ? (
-              <div className="fw-rule-field fw-rule-field--full">
-                <span className="fw-rule-field__label">Timeout</span>
-                <span className="fw-rule-field__value">
-                  {TIMEOUT_LABELS[settings.timeoutDestination ?? 'next']}
-                </span>
-              </div>
-            ) : null}
+            <div className={scope !== 'party' ? 'fw-rule-field fw-rule-field--blocked' : 'fw-rule-field'}>
+              <span className="fw-rule-field__label">Rejoin</span>
+              <span className="fw-rule-field__value">
+                {scope === 'party' && settings.allowLateJoin ? 'Open' : 'Locked'}
+              </span>
+            </div>
+            <div className={scope === 'solo' ? 'fw-rule-field fw-rule-field--blocked' : 'fw-rule-field'}>
+              <span className="fw-rule-field__label">Timeout</span>
+              <span className="fw-rule-field__value">
+                {scope === 'solo'
+                  ? TIMEOUT_LABELS.stay
+                  : TIMEOUT_LABELS[settings.timeoutDestination ?? 'next']}
+              </span>
+            </div>
           </>
         )}
       </div>

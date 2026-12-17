@@ -8,6 +8,7 @@ import {
   Infinity as InfinityIcon,
   LogOut,
   Share2,
+  Shuffle,
   SlidersHorizontal,
   Trash2,
   Users,
@@ -21,9 +22,11 @@ import {
 } from '@fuseword/protocol';
 import { getAvatarDataUri } from '../lib/avatars.js';
 import { useUsernameAvailability } from '../lib/usernameCheck.js';
+import { createRandomizedSettings } from '../lib/randomRules.js';
 import { CustomSelect, type CustomSelectOption } from './CustomSelect.js';
 import { MatchRulesEditor } from './MatchRulesEditor.js';
 import { ShareRoomModal } from './ShareRoomModal.js';
+import type { ProfileModalTarget } from './PlayerProfileModal.js';
 
 type LobbyScreenProps = {
   snapshot: ClientSnapshot | null;
@@ -39,6 +42,7 @@ type LobbyScreenProps = {
   onRemoveBot: (playerId: string) => void;
   onUpdateSettings: (settings: RoomSettings) => void;
   onLeaveMatch: () => void;
+  onInspectPlayer?: (target: ProfileModalTarget) => void;
   lastError: ErrorCode | null;
 };
 
@@ -144,6 +148,7 @@ export function LobbyScreen({
   onRemoveBot,
   onUpdateSettings,
   onLeaveMatch,
+  onInspectPlayer,
   lastError,
 }: LobbyScreenProps) {
   const [nickname, setNickname] = useState('');
@@ -301,36 +306,37 @@ export function LobbyScreen({
               if (canUseFallbackName) onCreate(nickname.trim());
             }}
           >
-            <div className="fw-field-row">
-              <label className="fw-field-label" htmlFor="fw-nickname">
-                Nickname
-              </label>
-              {fallbackNameState.badgeText ? (
-                <span className={`fw-username-badge fw-username-badge--${fallbackNameState.status}`}>
-                  {fallbackNameState.badgeText}
-                </span>
-              ) : null}
-            </div>
+            <label className="fw-field-label" htmlFor="fw-nickname">
+              Nickname
+            </label>
             <div className="fw-nickname-row">
-              <input
-                id="fw-nickname"
-                className={
-                  fallbackNameState.status === 'valid'
-                    ? 'fw-input fw-input--valid'
-                    : fallbackNameState.status === 'taken' || fallbackNameState.status === 'invalid'
-                      ? 'fw-input fw-input--taken'
-                      : 'fw-input'
-                }
-                type="text"
-                value={nickname}
-                onChange={(event) => setNickname(event.target.value)}
-                placeholder="Your nickname"
-                maxLength={24}
-                autoComplete="nickname"
-                autoCapitalize="none"
-                spellCheck={false}
-                disabled={!connected}
-              />
+              <div className="fw-input-wrap">
+                <input
+                  id="fw-nickname"
+                  className={[
+                    'fw-input',
+                    fallbackNameState.status === 'valid' ? 'fw-input--valid' : '',
+                    fallbackNameState.status === 'taken' || fallbackNameState.status === 'invalid'
+                      ? 'fw-input--taken'
+                      : '',
+                    fallbackNameState.status === 'taken' ? 'fw-input--has-tag' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  type="text"
+                  value={nickname}
+                  onChange={(event) => setNickname(event.target.value)}
+                  placeholder="Your nickname"
+                  maxLength={24}
+                  autoComplete="nickname"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  disabled={!connected}
+                />
+                {fallbackNameState.status === 'taken' ? (
+                  <span className="fw-input-inline-status">Taken</span>
+                ) : null}
+              </div>
               <button
                 type="submit"
                 className="fw-btn fw-btn--primary"
@@ -377,9 +383,11 @@ export function LobbyScreen({
             </div>
           </form>
 
-          <p className="fw-small" role="status">
-            {connected ? fallbackNameState.detailText : 'Connecting…'}
-          </p>
+          {!connected ? (
+            <p className="fw-small" role="status">
+              Connecting…
+            </p>
+          ) : null}
         </section>
       ) : (
         <>
@@ -629,7 +637,27 @@ export function LobbyScreen({
                           </span>
                           <div className="fw-roster-row__info">
                             <span className="fw-roster-row__name">
-                              <span className="fw-roster-row__nick">{player.nickname}</span>
+                              {onInspectPlayer ? (
+                                <button
+                                  type="button"
+                                  className="fw-player-link fw-roster-row__nick"
+                                  onClick={() =>
+                                    onInspectPlayer({
+                                      nickname: player.nickname,
+                                      avatarId: player.avatarId,
+                                      isBot: player.isBot,
+                                      botGradeLabel: player.botGradeLabel,
+                                      botRating: player.botRating,
+                                      score: player.score,
+                                      lives: player.lives,
+                                    })
+                                  }
+                                >
+                                  {player.nickname}
+                                </button>
+                              ) : (
+                                <span className="fw-roster-row__nick">{player.nickname}</span>
+                              )}
                               {player.isHost ? (
                                 <Crown size={13} className="fw-roster-crown" aria-label="Host" />
                               ) : null}
@@ -715,6 +743,18 @@ export function LobbyScreen({
                       <span>Rules</span>
                     </h2>
                   </div>
+                  {iAmHost ? (
+                    <button
+                      type="button"
+                      className="fw-icon-box-btn"
+                      onClick={() => onUpdateSettings(createRandomizedSettings(playerCount))}
+                      disabled={isArming}
+                      aria-label={`Randomize all rules for ${playerCount} or more players`}
+                      title="Randomize rules"
+                    >
+                      <Shuffle size={16} aria-hidden="true" />
+                    </button>
+                  ) : null}
                 </div>
 
                 <MatchRulesEditor
@@ -728,25 +768,59 @@ export function LobbyScreen({
 
             {iAmHost ? (
               <div className="fw-lobby-play-bar" aria-label="Host launch controls">
-                <button
-                  type="button"
+                <div
                   className={
-                    me?.ready
-                      ? 'fw-play-box fw-play-box--lg fw-play-box--active'
-                      : 'fw-play-box fw-play-box--lg'
+                    isArming ? 'fw-play-timer-wrap fw-play-timer-wrap--arming' : 'fw-play-timer-wrap'
                   }
-                  aria-pressed={me?.ready ?? false}
-                  aria-label={
-                    me?.ready
-                      ? `Play armed (${readyCount} of ${playerCount} ready). Click to cancel, double-click to start immediately`
-                      : `Play (${readyCount} of ${playerCount} ready). Click to arm seat, double-click to start immediately`
-                  }
-                  title="Click to ready/unready · Double-click to start match immediately"
-                  onClick={handlePlayClick}
-                  onDoubleClick={handlePlayDoubleClick}
                 >
-                  <span>Play</span>
-                </button>
+                  {isArming && countdownDuration !== null ? (
+                    <svg
+                      key={armingKey ?? 'arming'}
+                      className="fw-play-timer-svg"
+                      viewBox="0 0 164 52"
+                      preserveAspectRatio="none"
+                      aria-hidden="true"
+                    >
+                      <rect
+                        x="2"
+                        y="2"
+                        width="160"
+                        height="48"
+                        rx="8"
+                        className="fw-play-timer-track"
+                      />
+                      <rect
+                        x="2"
+                        y="2"
+                        width="160"
+                        height="48"
+                        rx="8"
+                        pathLength={100}
+                        className="fw-play-timer-fill"
+                        style={{ animationDuration: `${countdownDuration}ms` }}
+                      />
+                    </svg>
+                  ) : null}
+                  <button
+                    type="button"
+                    className={
+                      me?.ready
+                        ? 'fw-play-box fw-play-box--lg fw-play-box--active'
+                        : 'fw-play-box fw-play-box--lg'
+                    }
+                    aria-pressed={me?.ready ?? false}
+                    aria-label={
+                      me?.ready
+                        ? `Play armed (${readyCount} of ${playerCount} ready). Click to cancel, double-click to start immediately`
+                        : `Play (${readyCount} of ${playerCount} ready). Click to arm seat, double-click to start immediately`
+                    }
+                    title="Click to ready/unready · Double-click to start match immediately"
+                    onClick={handlePlayClick}
+                    onDoubleClick={handlePlayDoubleClick}
+                  >
+                    <span>Play</span>
+                  </button>
+                </div>
               </div>
             ) : null}
           </div>

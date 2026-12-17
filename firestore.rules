@@ -87,6 +87,206 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPublicProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'displayNameLower',
+          'avatarId',
+          'bio',
+          'favoriteMode',
+          'bestScore',
+          'totalScore',
+          'matchesPlayed',
+          'wins',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'displayNameLower',
+          'avatarId',
+          'bio',
+          'favoriteMode',
+          'bestScore',
+          'totalScore',
+          'matchesPlayed',
+          'wins',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.displayName is string
+        && data.displayName.size() >= 2
+        && data.displayName.size() <= 24
+        && data.displayNameLower is string
+        && data.displayNameLower.size() >= 2
+        && data.displayNameLower.size() <= 24
+        && data.avatarId is string
+        && data.avatarId.size() >= 1
+        && data.avatarId.size() <= 64
+        && data.avatarId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.bio is string
+        && data.bio.size() <= 160
+        && data.favoriteMode is string
+        && data.favoriteMode.size() <= 40
+        && data.bestScore is int
+        && data.bestScore >= 0
+        && data.bestScore <= 10000000
+        && data.totalScore is int
+        && data.totalScore >= 0
+        && data.totalScore <= 100000000
+        && data.matchesPlayed is int
+        && data.matchesPlayed >= 0
+        && data.matchesPlayed <= 1000000
+        && data.wins is int
+        && data.wins >= 0
+        && data.wins <= data.matchesPlayed
+        && data.isPublic is bool
+        && data.isPublic == true
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendRequest(data) {
+      return data.keys().hasAll([
+          'fromUid',
+          'fromName',
+          'fromAvatarId',
+          'toUid',
+          'toName',
+          'toAvatarId',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'fromUid',
+          'fromName',
+          'fromAvatarId',
+          'toUid',
+          'toName',
+          'toAvatarId',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.fromUid)
+        && data.fromName is string
+        && data.fromName.size() >= 2
+        && data.fromName.size() <= 24
+        && data.fromAvatarId is string
+        && data.fromAvatarId.size() >= 1
+        && data.fromAvatarId.size() <= 64
+        && data.fromAvatarId.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidId(data.toUid)
+        && data.toName is string
+        && data.toName.size() >= 2
+        && data.toName.size() <= 24
+        && data.toAvatarId is string
+        && data.toAvatarId.size() >= 1
+        && data.toAvatarId.size() <= 64
+        && data.toAvatarId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.status in ['pending', 'accepted', 'declined']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendship(data) {
+      return data.keys().hasAll([
+          'userA',
+          'userB',
+          'userAName',
+          'userBName',
+          'userAAvatarId',
+          'userBAvatarId',
+          'requestId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userA',
+          'userB',
+          'userAName',
+          'userBName',
+          'userAAvatarId',
+          'userBAvatarId',
+          'requestId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.userA)
+        && isValidId(data.userB)
+        && data.userA < data.userB
+        && data.userAName is string
+        && data.userAName.size() >= 2
+        && data.userAName.size() <= 24
+        && data.userBName is string
+        && data.userBName.size() >= 2
+        && data.userBName.size() <= 24
+        && data.userAAvatarId is string
+        && data.userAAvatarId.size() >= 1
+        && data.userAAvatarId.size() <= 64
+        && data.userAAvatarId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.userBAvatarId is string
+        && data.userBAvatarId.size() >= 1
+        && data.userBAvatarId.size() <= 64
+        && data.userBAvatarId.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidId(data.requestId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLobbyInvite(data) {
+      return data.keys().hasAll([
+          'fromUid',
+          'fromName',
+          'fromAvatarId',
+          'toUid',
+          'roomCode',
+          'modeLabel',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'fromUid',
+          'fromName',
+          'fromAvatarId',
+          'toUid',
+          'roomCode',
+          'modeLabel',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.fromUid)
+        && data.fromName is string
+        && data.fromName.size() >= 2
+        && data.fromName.size() <= 24
+        && data.fromAvatarId is string
+        && data.fromAvatarId.size() >= 1
+        && data.fromAvatarId.size() <= 64
+        && data.fromAvatarId.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidId(data.toUid)
+        && data.roomCode is string
+        && data.roomCode.size() >= 4
+        && data.roomCode.size() <= 16
+        && data.roomCode.matches('^[A-Z0-9]+$')
+        && data.modeLabel is string
+        && data.modeLabel.size() >= 1
+        && data.modeLabel.size() <= 48
+        && data.status in ['pending', 'accepted', 'declined']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidFeedback(data) {
       return data.keys().hasAll([
           'uid',
@@ -192,6 +392,168 @@ service cloud.firestore {
         );
 
       allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+    }
+
+    match /publicProfiles/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && existing().isPublic == true;
+      allow list: if isSignedIn() && resource.data.isPublic == true;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Edit public identity or bio
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName',
+            'displayNameLower',
+            'avatarId',
+            'bio',
+            'favoriteMode',
+            'updatedAt'
+          ])
+          ||
+          // Action: Sync completed match stats
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'bestScore',
+              'totalScore',
+              'matchesPlayed',
+              'wins',
+              'updatedAt'
+            ])
+            && incoming().bestScore >= existing().bestScore
+            && incoming().totalScore >= existing().totalScore
+            && incoming().matchesPlayed >= existing().matchesPlayed
+            && incoming().wins >= existing().wins
+          )
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+    }
+
+    match /friendRequests/{requestId} {
+      allow get: if isVerifiedUser()
+        && isValidId(requestId)
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+
+      allow list: if isVerifiedUser()
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidFriendRequest(incoming())
+        && incoming().fromUid == request.auth.uid
+        && incoming().toUid != request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/publicProfiles/$(incoming().toUid));
+
+      allow update: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidFriendRequest(incoming())
+        && existing().status == 'pending'
+        && existing().toUid == request.auth.uid
+        && incoming().fromUid == existing().fromUid
+        && incoming().toUid == existing().toUid
+        && incoming().fromName == existing().fromName
+        && incoming().fromAvatarId == existing().fromAvatarId
+        && incoming().toName == existing().toName
+        && incoming().toAvatarId == existing().toAvatarId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().status in ['accepted', 'declined']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(requestId)
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+
+    match /friendships/{friendshipId} {
+      allow get: if isVerifiedUser()
+        && isValidId(friendshipId)
+        && (existing().userA == request.auth.uid || existing().userB == request.auth.uid);
+
+      allow list: if isVerifiedUser()
+        && (resource.data.userA == request.auth.uid || resource.data.userB == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(friendshipId)
+        && isValidFriendship(incoming())
+        && friendshipId == (incoming().userA + '__' + incoming().userB)
+        && (incoming().userA == request.auth.uid || incoming().userB == request.auth.uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && get(/databases/$(database)/documents/friendRequests/$(incoming().requestId)).data.toUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/friendRequests/$(incoming().requestId)).data.status == 'accepted'
+        && (
+          (
+            getAfter(/databases/$(database)/documents/friendRequests/$(incoming().requestId)).data.fromUid == incoming().userA
+            && getAfter(/databases/$(database)/documents/friendRequests/$(incoming().requestId)).data.toUid == incoming().userB
+          )
+          ||
+          (
+            getAfter(/databases/$(database)/documents/friendRequests/$(incoming().requestId)).data.fromUid == incoming().userB
+            && getAfter(/databases/$(database)/documents/friendRequests/$(incoming().requestId)).data.toUid == incoming().userA
+          )
+        );
+
+      allow update: if false;
+
+      allow delete: if isVerifiedUser()
+        && isValidId(friendshipId)
+        && (existing().userA == request.auth.uid || existing().userB == request.auth.uid);
+    }
+
+    match /lobbyInvites/{inviteId} {
+      allow get: if isVerifiedUser()
+        && isValidId(inviteId)
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+
+      allow list: if isVerifiedUser()
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(inviteId)
+        && isValidLobbyInvite(incoming())
+        && incoming().fromUid == request.auth.uid
+        && incoming().toUid != request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/publicProfiles/$(incoming().toUid));
+
+      allow update: if isVerifiedUser()
+        && isValidId(inviteId)
+        && isValidLobbyInvite(incoming())
+        && existing().status == 'pending'
+        && existing().toUid == request.auth.uid
+        && incoming().fromUid == existing().fromUid
+        && incoming().toUid == existing().toUid
+        && incoming().fromName == existing().fromName
+        && incoming().fromAvatarId == existing().fromAvatarId
+        && incoming().roomCode == existing().roomCode
+        && incoming().modeLabel == existing().modeLabel
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().status in ['accepted', 'declined']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(inviteId)
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
     }
 
     match /feedback/{feedbackId} {

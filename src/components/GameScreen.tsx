@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { useGSAP } from '@gsap/react';
-import { ArrowLeft, Home, Lock, LogOut, SendHorizontal, Share2 } from 'lucide-react';
+import { ArrowLeft, Home, Lock, LogOut, SendHorizontal, Settings, Share2 } from 'lucide-react';
 import type {
   ClientPlayer,
   ClientSnapshot,
@@ -20,6 +20,7 @@ import {
 import type { PreviewPlayer } from './PlayerRow.js';
 import { GameOverModal } from './GameOverModal.js';
 import { ShareRoomModal } from './ShareRoomModal.js';
+import type { ProfileModalTarget } from './PlayerProfileModal.js';
 
 gsap.registerPlugin(useGSAP);
 
@@ -57,8 +58,11 @@ type GameScreenProps = {
   lastEvent: ServerMessage | null;
   onChooseTarget?: (targetId: string) => void;
   onSetReady: (ready: boolean) => void;
+  onStartMatch?: () => void;
   onUpdateSettings: (settings: RoomSettings) => void;
   onReturnToLobby: () => void;
+  onOpenSettings?: () => void;
+  onInspectPlayer?: (target: ProfileModalTarget) => void;
   onMatchSnapshotUpdate?: (result: MatchCompleteReport) => void;
   onMatchComplete?: (result: MatchCompleteReport) => void;
   readOnly?: boolean;
@@ -551,8 +555,11 @@ export function GameScreen({
   lastEvent,
   onChooseTarget,
   onSetReady,
+  onStartMatch,
   onUpdateSettings,
   onReturnToLobby,
+  onOpenSettings,
+  onInspectPlayer,
   onMatchSnapshotUpdate,
   onMatchComplete,
   readOnly = false,
@@ -1449,7 +1456,26 @@ export function GameScreen({
                   >
                     <div className="fw-tac-strip__info">
                       <span className="fw-tac-strip__name">
-                        {player.name.toUpperCase()}
+                        {onInspectPlayer ? (
+                          <button
+                            type="button"
+                            className="fw-player-link fw-tac-strip__name-btn"
+                            onClick={() =>
+                              onInspectPlayer({
+                                nickname: player.name,
+                                avatarId: player.avatarId,
+                                isBot: player.isBot,
+                                botGradeLabel: player.botGradeLabel,
+                                score: player.score,
+                                lives: player.lives,
+                              })
+                            }
+                          >
+                            {player.name.toUpperCase()}
+                          </button>
+                        ) : (
+                          player.name.toUpperCase()
+                        )}
                         {player.id === myPlayerId ? ' (YOU)' : ''}
                         {player.isBot
                           ? ` • ${(player.botGradeLabel ?? 'BOT').toUpperCase()}`
@@ -1512,53 +1538,63 @@ export function GameScreen({
                   >
                     {entry.kind === 'word' ? (
                       <>
-                        <span className="fw-tac-log__main">
-                          <span className="fw-tac-log__actor">{entry.actor}</span>
-                          <span className="fw-tac-log__word">{entry.word}</span>
-                          {entry.target ? (
-                            <span className="fw-tac-log__arrow">→ {entry.target}</span>
-                          ) : null}
+                        <div className="fw-tac-log__left">
+                          <div className="fw-tac-log__main">
+                            <span className="fw-tac-log__actor">{entry.actor}</span>
+                            <span className="fw-tac-log__word">{entry.word}</span>
+                            {entry.target ? (
+                              <span className="fw-tac-log__arrow">→ {entry.target}</span>
+                            ) : null}
+                          </div>
                           {entry.scoreTags && entry.scoreTags.length > 0 ? (
                             <span className="fw-tac-log__tags">
                               {entry.scoreTags.slice(0, 3).join(' · ')}
                             </span>
                           ) : null}
-                        </span>
-                        <span className="fw-tac-log__right">
-                          {entry.turnMs !== undefined ? (
-                            <span className="fw-tac-log__time">
-                              {(entry.turnMs / 1000).toFixed(1)}s
-                            </span>
-                          ) : null}
+                        </div>
+                        <div className="fw-tac-log__right">
                           {entry.lifeRegained ? (
                             <span className="fw-tac-log__life">+{entry.lifeRegained}♥</span>
                           ) : null}
+                          <span className="fw-tac-log__time">
+                            {entry.turnMs !== undefined
+                              ? `${(entry.turnMs / 1000).toFixed(1)}s`
+                              : ''}
+                          </span>
                           <span className="fw-tac-log__pts">
                             {entry.points > 0 ? `+${entry.points}` : ''}
                           </span>
-                        </span>
+                        </div>
                       </>
                     ) : entry.kind === 'repeat' ? (
                       <>
-                        <span className="fw-tac-log__main">
-                          <span className="fw-tac-log__actor">{entry.actor}</span>
-                          <span className="fw-tac-log__word fw-tac-log__word--repeat">
-                            {entry.word}
-                          </span>
-                        </span>
-                        <span className="fw-tac-log__tag--repeat">Repeated</span>
+                        <div className="fw-tac-log__left">
+                          <div className="fw-tac-log__main">
+                            <span className="fw-tac-log__actor">{entry.actor}</span>
+                            <span className="fw-tac-log__word fw-tac-log__word--repeat">
+                              {entry.word}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="fw-tac-log__right">
+                          <span className="fw-tac-log__tag--repeat">Repeated</span>
+                        </div>
                       </>
                     ) : (
                       <>
-                        <span className="fw-tac-log__main">
-                          {entry.actor ? (
-                            <span className="fw-tac-log__actor">{entry.actor}</span>
+                        <div className="fw-tac-log__left">
+                          <div className="fw-tac-log__main">
+                            {entry.actor ? (
+                              <span className="fw-tac-log__actor">{entry.actor}</span>
+                            ) : null}
+                            <span className="fw-tac-log__event-text">{entry.text}</span>
+                          </div>
+                        </div>
+                        <div className="fw-tac-log__right">
+                          {entry.meta ? (
+                            <span className="fw-tac-log__meta">{entry.meta}</span>
                           ) : null}
-                          <span>{entry.text}</span>
-                        </span>
-                        {entry.meta ? (
-                          <span className="fw-tac-log__meta">{entry.meta}</span>
-                        ) : null}
+                        </div>
                       </>
                     )}
                   </li>
@@ -1586,27 +1622,40 @@ export function GameScreen({
                 </span>
               ) : null}
             </div>
-            <button
-              type="button"
-              className="fw-tac-leave-box"
-              onClick={() => {
-                if (readOnly) {
-                  (onBackFromReplay ?? onLeave)();
-                  return;
-                }
-                if (snapshot.phase === 'running') {
-                  const snapReport = buildArchiveReport(snapshot, wordLogRef.current, true);
-                  if (snapReport) {
-                    onMatchSnapshotUpdate?.(snapReport);
+            <div className="fw-tac-sidebar__actions">
+              {onOpenSettings ? (
+                <button
+                  type="button"
+                  className="fw-tac-setting-box"
+                  onClick={onOpenSettings}
+                  aria-label="Open audio and theme settings"
+                  title="Settings"
+                >
+                  <Settings size={16} aria-hidden="true" />
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="fw-tac-leave-box"
+                onClick={() => {
+                  if (readOnly) {
+                    (onBackFromReplay ?? onLeave)();
+                    return;
                   }
-                }
-                (onLeaveMatch ?? onLeave)();
-              }}
-              aria-label={readOnly ? 'Back to history' : 'Leave match'}
-              title={readOnly ? 'Back to history' : 'Leave match'}
-            >
-              {readOnly ? <ArrowLeft size={16} aria-hidden="true" /> : <LogOut size={16} aria-hidden="true" />}
-            </button>
+                  if (snapshot.phase === 'running') {
+                    const snapReport = buildArchiveReport(snapshot, wordLogRef.current, true);
+                    if (snapReport) {
+                      onMatchSnapshotUpdate?.(snapReport);
+                    }
+                  }
+                  (onLeaveMatch ?? onLeave)();
+                }}
+                aria-label={readOnly ? 'Back to history' : 'Leave match'}
+                title={readOnly ? 'Back to history' : 'Leave match'}
+              >
+                {readOnly ? <ArrowLeft size={16} aria-hidden="true" /> : <LogOut size={16} aria-hidden="true" />}
+              </button>
+            </div>
           </footer>
         </aside>
       </div>
@@ -1624,9 +1673,11 @@ export function GameScreen({
           snapshot={snapshot}
           myPlayerId={myPlayerId}
           onSetReady={onSetReady}
+          onStartMatch={onStartMatch}
           onUpdateSettings={onUpdateSettings}
           onReturnToLobby={onReturnToLobby}
           onLeaveRoom={onLeave}
+          onInspectPlayer={onInspectPlayer}
         />
       ) : null}
     </main>
