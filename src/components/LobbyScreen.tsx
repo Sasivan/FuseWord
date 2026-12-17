@@ -7,10 +7,10 @@ import {
   Crown,
   Infinity as InfinityIcon,
   LogOut,
-  Share2,
   Shuffle,
   SlidersHorizontal,
   Trash2,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import {
@@ -26,6 +26,7 @@ import { createRandomizedSettings } from '../lib/randomRules.js';
 import { CustomSelect, type CustomSelectOption } from './CustomSelect.js';
 import { MatchRulesEditor } from './MatchRulesEditor.js';
 import { ShareRoomModal } from './ShareRoomModal.js';
+import type { SocialState } from '../lib/social.js';
 import type { ProfileModalTarget } from './PlayerProfileModal.js';
 
 type LobbyScreenProps = {
@@ -43,6 +44,11 @@ type LobbyScreenProps = {
   onUpdateSettings: (settings: RoomSettings) => void;
   onLeaveMatch: () => void;
   onInspectPlayer?: (target: ProfileModalTarget) => void;
+  myName?: string;
+  myAvatarId?: string;
+  social?: SocialState;
+  onRefreshSocial?: () => Promise<void> | void;
+  onInviteToLobby?: (targetUid: string, targetName: string) => Promise<void> | void;
   lastError: ErrorCode | null;
 };
 
@@ -149,6 +155,11 @@ export function LobbyScreen({
   onUpdateSettings,
   onLeaveMatch,
   onInspectPlayer,
+  myName,
+  myAvatarId,
+  social,
+  onRefreshSocial,
+  onInviteToLobby,
   lastError,
 }: LobbyScreenProps) {
   const [nickname, setNickname] = useState('');
@@ -269,25 +280,14 @@ export function LobbyScreen({
         <div className="fw-nav-cluster">
           <button
             type="button"
-            className="fw-backlink"
+            className="fw-icon-box-btn"
             onClick={onLeaveMatch}
             aria-label="Back to mode menu"
+            title="Back"
           >
-            <ArrowLeft size={15} aria-hidden="true" />
-            <span>Back</span>
+            <ArrowLeft size={16} aria-hidden="true" />
           </button>
         </div>
-
-        {me ? (
-          <div className="fw-identity-badge">
-            <img
-              src={getAvatarDataUri(me.avatarId)}
-              alt=""
-              className="fw-identity-badge__avatar"
-            />
-            <span className="fw-identity-badge__name">{me.nickname}</span>
-          </div>
-        ) : null}
       </div>
 
       {!snapshot ? (
@@ -496,13 +496,13 @@ export function LobbyScreen({
                     type="button"
                     className="fw-dock-btn"
                     onClick={() => setShareOpen(true)}
-                    aria-label="Share room code and lobby link"
-                    title="Share lobby"
+                    aria-label="Invite friends or search players"
+                    title="Invite friends"
                   >
-                    <Share2 size={18} aria-hidden="true" />
+                    <UserPlus size={18} aria-hidden="true" />
                   </button>
                   <span className="fw-dock-label" aria-hidden="true">
-                    Share
+                    Invite
                   </span>
                 </div>
 
@@ -828,6 +828,13 @@ export function LobbyScreen({
           <ShareRoomModal
             open={shareOpen}
             roomCode={snapshot.roomCode}
+            myUid={uid}
+            myName={myName ?? me?.nickname ?? 'Player'}
+            myAvatarId={myAvatarId ?? me?.avatarId}
+            social={social}
+            onRefreshSocial={onRefreshSocial}
+            onInviteToLobby={onInviteToLobby}
+            onOpenPlayerModal={onInspectPlayer}
             onClose={() => setShareOpen(false)}
           />
         </>

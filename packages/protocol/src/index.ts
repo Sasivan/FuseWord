@@ -275,6 +275,13 @@ export type ReturnToLobby = {
   type: 'return-to-lobby';
 };
 
+export type UpdateNickname = {
+  v: ProtocolVersion;
+  type: 'update-nickname';
+  nickname: string;
+  avatarId?: string;
+};
+
 export type ClientMessage =
   | CreateRoom
   | QuickPlay
@@ -291,6 +298,7 @@ export type ClientMessage =
   | UpdateSettings
   | LeaveMatch
   | ReturnToLobby
+  | UpdateNickname
   | ChooseTarget;
 
 /* ------------------------------------------------------------------ */
@@ -800,6 +808,22 @@ export function parseClientMessage(input: unknown): ClientMessage | null {
 
     case 'return-to-lobby': {
       return { v: PROTOCOL_VERSION, type: 'return-to-lobby' };
+    }
+
+    case 'update-nickname': {
+      if (!isBoundedString(input.nickname, MAX_NICKNAME_LENGTH)) {
+        return null;
+      }
+      const avatarId = input.avatarId;
+      if (avatarId !== undefined && !isAvatarId(avatarId)) {
+        return null;
+      }
+      return {
+        v: PROTOCOL_VERSION,
+        type: 'update-nickname',
+        nickname: input.nickname,
+        ...(avatarId === undefined ? {} : { avatarId }),
+      };
     }
 
     default:

@@ -25,69 +25,6 @@ type PresetOption = {
   disabled?: boolean;
 };
 
-function FormatIconSolo() {
-  return (
-    <svg width="20" height="16" viewBox="0 0 20 16" fill="none" aria-hidden="true">
-      <circle cx="10" cy="5" r="2.7" stroke="currentColor" strokeWidth="1.7" />
-      <path
-        d="M5.2 13.8c.5-2.6 2.3-4.1 4.8-4.1s4.3 1.5 4.8 4.1"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
-function FormatIconDuel() {
-  return (
-    <svg width="22" height="16" viewBox="0 0 22 16" fill="none" aria-hidden="true">
-      <circle cx="7" cy="5.2" r="2.3" stroke="currentColor" strokeWidth="1.65" />
-      <path
-        d="M2.8 13.8c.4-2.3 1.9-3.6 4.2-3.6s3.8 1.3 4.2 3.6"
-        stroke="currentColor"
-        strokeWidth="1.65"
-        strokeLinecap="round"
-      />
-      <circle cx="15" cy="5.2" r="2.3" stroke="currentColor" strokeWidth="1.65" />
-      <path
-        d="M10.8 13.8c.4-2.3 1.9-3.6 4.2-3.6s3.8 1.3 4.2 3.6"
-        stroke="currentColor"
-        strokeWidth="1.65"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
-function FormatIconParty() {
-  return (
-    <svg width="24" height="16" viewBox="0 0 24 16" fill="none" aria-hidden="true">
-      <circle cx="12" cy="4.8" r="2.2" stroke="currentColor" strokeWidth="1.6" />
-      <path
-        d="M8.2 13.8c.4-2.2 1.7-3.5 3.8-3.5s3.4 1.3 3.8 3.5"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-      />
-      <circle cx="5.2" cy="6.2" r="1.8" stroke="currentColor" strokeWidth="1.5" />
-      <path
-        d="M2 13.8c.3-1.7 1.3-2.7 3-2.7"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-      />
-      <circle cx="18.8" cy="6.2" r="1.8" stroke="currentColor" strokeWidth="1.5" />
-      <path
-        d="M22 13.8c-.3-1.7-1.3-2.7-3-2.7"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
 const TIMEOUT_LABELS: Record<TimeoutDestination, string> = {
   next: 'Next Seat',
   stay: 'Same Player',
@@ -497,86 +434,8 @@ export function MatchRulesEditor({
   const scope: 'solo' | 'duel' | 'party' =
     settings.maxPlayers === 1 ? 'solo' : settings.maxPlayers === 2 ? 'duel' : 'party';
 
-  function selectScope(nextScope: 'solo' | 'duel' | 'party') {
-    if (nextScope === 'solo') {
-      if (playerCount > 1) return;
-      onUpdateSettings({
-        ...settings,
-        maxPlayers: 1,
-        allowLateJoin: false,
-        timeoutDestination: 'stay',
-      });
-    } else if (nextScope === 'duel') {
-      if (playerCount > 2) return;
-      onUpdateSettings({
-        ...settings,
-        maxPlayers: 2,
-        allowLateJoin: false,
-        timeoutDestination: settings.timeoutDestination === 'stay' ? 'next' : settings.timeoutDestination,
-      });
-    } else {
-      onUpdateSettings({
-        ...settings,
-        maxPlayers: Math.max(minSeats, settings.maxPlayers < 3 ? 6 : settings.maxPlayers),
-        timeoutDestination: settings.timeoutDestination === 'stay' ? 'next' : settings.timeoutDestination,
-      });
-    }
-  }
-
   return (
     <div className="fw-rules-wrap">
-      {isHost && !compact ? (
-        <div className="fw-rule-presets" role="group" aria-label="Player mode setup">
-          <span className="fw-rule-presets__label">Format</span>
-          <div className="fw-rule-presets__list">
-            <button
-              type="button"
-              disabled={playerCount > 1}
-              className={
-                scope === 'solo'
-                  ? 'fw-format-icon-btn fw-format-icon-btn--active'
-                  : 'fw-format-icon-btn'
-              }
-              onClick={() => selectScope('solo')}
-              aria-label="Solo 1 player"
-              aria-pressed={scope === 'solo'}
-              title={playerCount > 1 ? 'Remove other players to set 1P Solo' : 'Solo (1 player)'}
-            >
-              <FormatIconSolo />
-            </button>
-            <button
-              type="button"
-              disabled={playerCount > 2}
-              className={
-                scope === 'duel'
-                  ? 'fw-format-icon-btn fw-format-icon-btn--active'
-                  : 'fw-format-icon-btn'
-              }
-              onClick={() => selectScope('duel')}
-              aria-label="2 players duel"
-              aria-pressed={scope === 'duel'}
-              title={playerCount > 2 ? 'Remove extra players to set 2P Duel' : 'Duel (2 players)'}
-            >
-              <FormatIconDuel />
-            </button>
-            <button
-              type="button"
-              className={
-                scope === 'party'
-                  ? 'fw-format-icon-btn fw-format-icon-btn--active'
-                  : 'fw-format-icon-btn'
-              }
-              onClick={() => selectScope('party')}
-              aria-label="Group 3 to 8 players"
-              aria-pressed={scope === 'party'}
-              title="Group (3–8 players)"
-            >
-              <FormatIconParty />
-            </button>
-          </div>
-        </div>
-      ) : null}
-
       <div className={compact ? 'fw-rules-grid fw-rules-grid--compact' : 'fw-rules-grid'}>
         {isHost ? (
           <>

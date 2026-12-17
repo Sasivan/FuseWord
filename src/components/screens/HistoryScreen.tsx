@@ -7,7 +7,6 @@ import {
   LogIn,
   RefreshCw,
   Trash2,
-  UserCheck,
   Users,
 } from 'lucide-react';
 import type { SessionHistoryItem } from '@fuseword/protocol';
@@ -25,7 +24,6 @@ type HistoryScreenProps = {
   onRefreshSessions: () => void;
   onClearMatchHistory: () => void;
   onOpenMatchReplay: (matchId: string) => void;
-  onOpenProfile: () => void;
   onBack: () => void;
 };
 
@@ -64,7 +62,6 @@ export function HistoryScreen({
   onRefreshSessions,
   onClearMatchHistory,
   onOpenMatchReplay,
-  onOpenProfile,
   onBack,
 }: HistoryScreenProps) {
   const [filter, setFilter] = useState<SessionFilter>('all');
@@ -94,12 +91,12 @@ export function HistoryScreen({
         <div className="fw-nav-cluster">
           <button
             type="button"
-            className="fw-backlink"
+            className="fw-icon-box-btn"
             onClick={onBack}
             aria-label="Go back"
+            title="Back"
           >
-            <ArrowLeft size={15} aria-hidden="true" />
-            <span>Back</span>
+            <ArrowLeft size={16} aria-hidden="true" />
           </button>
         </div>
 
@@ -296,23 +293,6 @@ export function HistoryScreen({
             </button>
           ) : null}
         </div>
-
-        {!user && matchHistory.length > 0 ? (
-          <div className="fw-history-signin-box">
-            <p className="fw-small">
-              Sign in now to attach your {matchHistory.length} guest{' '}
-              {matchHistory.length === 1 ? 'match' : 'matches'} to your cloud stats.
-            </p>
-            <button
-              type="button"
-              className="fw-btn fw-btn--ghost fw-btn--sm"
-              onClick={onOpenProfile}
-            >
-              <UserCheck size={14} aria-hidden="true" />
-              <span>Sign In & Sync</span>
-            </button>
-          </div>
-        ) : null}
 
         {matchHistory.length === 0 ? (
           <p className="fw-history__empty">

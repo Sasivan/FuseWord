@@ -84,6 +84,25 @@ test('set-ready, start-match and leave-room parse', () => {
     v,
     type: 'return-to-lobby',
   });
+  assert.deepEqual(parseClientMessage({ v, type: 'update-nickname', nickname: 'Kestrel' }), {
+    v,
+    type: 'update-nickname',
+    nickname: 'Kestrel',
+  });
+  assert.deepEqual(
+    parseClientMessage({ v, type: 'update-nickname', nickname: 'Kestrel', avatarId: 'bot-03' }),
+    {
+      v,
+      type: 'update-nickname',
+      nickname: 'Kestrel',
+      avatarId: 'bot-03',
+    },
+  );
+  assert.equal(
+    parseClientMessage({ v, type: 'update-nickname', nickname: 'Kestrel', avatarId: 'bad/id' }),
+    null,
+  );
+  assert.equal(parseClientMessage({ v, type: 'update-nickname', nickname: '' }), null);
 });
 
 test('submit-word requires an explicit targetId (E-05 OPEN seam)', () => {

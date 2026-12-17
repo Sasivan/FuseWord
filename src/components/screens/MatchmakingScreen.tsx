@@ -1,18 +1,34 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Check, Copy, LogOut, Radar, Share2, Users } from 'lucide-react';
+import { ArrowLeft, Check, Copy, LogOut, Radar, UserPlus, Users } from 'lucide-react';
 import type { ClientSnapshot } from '@fuseword/protocol';
 import { getAvatarDataUri } from '../../lib/avatars.js';
+import type { SocialState } from '../../lib/social.js';
+import type { ProfileModalTarget } from '../PlayerProfileModal.js';
 import { ShareRoomModal } from '../ShareRoomModal.js';
 
 type MatchmakingScreenProps = {
   snapshot: ClientSnapshot;
   myPlayerId: string | null;
+  myUid?: string | null;
+  myName?: string;
+  myAvatarId?: string;
+  social?: SocialState;
+  onRefreshSocial?: () => Promise<void> | void;
+  onInviteToLobby?: (targetUid: string, targetName: string) => Promise<void> | void;
+  onInspectPlayer?: (target: ProfileModalTarget) => void;
   onLeave: () => void;
 };
 
 export function MatchmakingScreen({
   snapshot,
   myPlayerId,
+  myUid,
+  myName,
+  myAvatarId,
+  social,
+  onRefreshSocial,
+  onInviteToLobby,
+  onInspectPlayer,
   onLeave,
 }: MatchmakingScreenProps) {
   const [copiedCode, setCopiedCode] = useState(false);
@@ -84,12 +100,12 @@ export function MatchmakingScreen({
         <div className="fw-nav-cluster">
           <button
             type="button"
-            className="fw-backlink"
+            className="fw-icon-box-btn"
             onClick={onLeave}
             aria-label="Leave matchmaking and go back"
+            title="Back"
           >
-            <ArrowLeft size={15} aria-hidden="true" />
-            <span>Back</span>
+            <ArrowLeft size={16} aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -138,10 +154,10 @@ export function MatchmakingScreen({
                 type="button"
                 className="fw-icon-box-btn"
                 onClick={() => setShareOpen(true)}
-                aria-label="Share room link"
-                title="Share invite link"
+                aria-label="Invite friends or share room link"
+                title="Invite friends"
               >
-                <Share2 size={14} aria-hidden="true" />
+                <UserPlus size={14} aria-hidden="true" />
               </button>
             </div>
 
@@ -217,6 +233,13 @@ export function MatchmakingScreen({
       <ShareRoomModal
         open={shareOpen}
         roomCode={snapshot.roomCode}
+        myUid={myUid}
+        myName={myName}
+        myAvatarId={myAvatarId}
+        social={social}
+        onRefreshSocial={onRefreshSocial}
+        onInviteToLobby={onInviteToLobby}
+        onOpenPlayerModal={onInspectPlayer}
         onClose={() => setShareOpen(false)}
       />
     </main>

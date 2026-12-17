@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { useGSAP } from '@gsap/react';
-import { ArrowLeft, Home, Lock, LogOut, SendHorizontal, Settings, Share2 } from 'lucide-react';
+import { ArrowLeft, Home, Lock, LogOut, SendHorizontal, Settings } from 'lucide-react';
 import type {
   ClientPlayer,
   ClientSnapshot,
@@ -19,7 +19,6 @@ import {
 } from '../lib/sounds.js';
 import type { PreviewPlayer } from './PlayerRow.js';
 import { GameOverModal } from './GameOverModal.js';
-import { ShareRoomModal } from './ShareRoomModal.js';
 import type { ProfileModalTarget } from './PlayerProfileModal.js';
 
 gsap.registerPlugin(useGSAP);
@@ -579,7 +578,6 @@ export function GameScreen({
   const [rejectedFlash, setRejectedFlash] = useState(false);
   const [bombPhase, setBombPhase] = useState<'idle' | 'passed' | 'exploded'>('idle');
   const [streak, setStreak] = useState(0);
-  const [shareOpen, setShareOpen] = useState(false);
   const [selectedTargetId, setSelectedTargetId] = useState<string | null>(null);
   const [turnTick, setTurnTick] = useState(0);
   const [matchRunId, setMatchRunId] = useState(0);
@@ -589,6 +587,14 @@ export function GameScreen({
     return Number.isFinite(raw) ? Math.max(250, Math.min(580, Math.round(raw))) : 320;
   });
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
+  const [playersHeight, setPlayersHeight] = useState<number | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const raw = window.localStorage.getItem('fuseword.playersPanelHeight');
+    if (!raw) return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? Math.max(110, Math.min(540, Math.round(parsed))) : null;
+  });
+  const [isSplitting, setIsSplitting] = useState(false);
   const round = snapshot.round > 0 ? snapshot.round : 1;
   const totalLives = snapshot.settings.livesPerPlayer;
   const [wordLog, setWordLog] = useState<WordLogEntry[]>(() => initialWordLog ?? []);
@@ -599,6 +605,8 @@ export function GameScreen({
 
   const stageRef = useRef<HTMLElement>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const playersPanelRef = useRef<HTMLDivElement>(null);
   const orbitRef = useRef<HTMLDivElement>(null);
   const [orbitSize, setOrbitSize] = useState({ width: 640, height: 420 });
   const inputRef = useRef<HTMLInputElement>(null);
@@ -1115,6 +1123,55 @@ export function GameScreen({
     window.addEventListener('pointercancel', stopResize);
   }
 
+  function clampPlayersHeight(candidate: number): number {
+    const sidebarH = sidebarRef.current?.clientHeight ?? 620;
+    const maxSafe = Math.max(180, Math.min(560, sidebarH - 170));
+    return Math.max(110, Math.min(maxSafe, Math.round(candidate)));
+  }
+
+  function commitPlayersHeight(nextHeight: number | null) {
+    const value = nextHeight === null ? null : clampPlayersHeight(nextHeight);
+    setPlayersHeight(value);
+    if (typeof window !== 'undefined') {
+      try {
+        if (value === null) {
+          window.localStorage.removeItem('fuseword.playersPanelHeight');
+        } else {
+          window.localStorage.setItem('fuseword.playersPanelHeight', String(value));
+        }
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+  }
+
+  function handlePlayersSplitStart(event: React.PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const startY = event.clientY;
+    const measured = playersPanelRef.current?.getBoundingClientRect().height ?? 280;
+    const startHeight = playersHeight ?? measured;
+    let latestHeight = startHeight;
+    setIsSplitting(true);
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      latestHeight = clampPlayersHeight(startHeight + (moveEvent.clientY - startY));
+      setPlayersHeight(latestHeight);
+    };
+
+    const stopSplit = () => {
+      setIsSplitting(false);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', stopSplit);
+      window.removeEventListener('pointercancel', stopSplit);
+      commitPlayersHeight(latestHeight);
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', stopSplit);
+    window.addEventListener('pointercancel', stopSplit);
+  }
+
   return (
     <main className="fw-tac" data-light-mode={lightMode} ref={stageRef}>
       <div
@@ -1301,11 +1358,12 @@ export function GameScreen({
                   {onBackFromReplay ? (
                     <button
                       type="button"
-                      className="fw-btn fw-btn--ghost fw-btn--sm"
+                      className="fw-icon-box-btn"
                       onClick={onBackFromReplay}
+                      aria-label="Go back"
+                      title="Back"
                     >
-                      <ArrowLeft size={13} aria-hidden="true" />
-                      <span>Back</span>
+                      <ArrowLeft size={14} aria-hidden="true" />
                     </button>
                   ) : null}
                   {onHomeFromReplay ? (
@@ -1408,21 +1466,27 @@ export function GameScreen({
           }}
         />
 
-        <aside className="fw-tac__sidebar" aria-label="Match panel">
-          <div className="fw-tac-panel">
+        <aside
+          ref={sidebarRef}
+          className="fw-tac__sidebar"
+          data-splitting={isSplitting ? 'true' : undefined}
+          aria-label="Match panel"
+        >
+          <div
+            ref={playersPanelRef}
+            className={
+              playersHeight !== null
+                ? 'fw-tac-panel fw-tac-panel--players fw-tac-panel--custom-h'
+                : 'fw-tac-panel fw-tac-panel--players'
+            }
+            style={
+              playersHeight !== null
+                ? ({ '--fw-tac-players-h': `${playersHeight}px` } as React.CSSProperties)
+                : undefined
+            }
+          >
             <div className="fw-tac-panel__head">
               <h2 className="fw-tac-panel__title">PLAYERS ({players.length})</h2>
-              {!readOnly ? (
-                <button
-                  type="button"
-                  className="fw-icon-btn fw-tac-share-icon"
-                  onClick={() => setShareOpen(true)}
-                  aria-label="Share room code and lobby link"
-                  title="Share lobby"
-                >
-                  <Share2 size={15} aria-hidden="true" />
-                </button>
-              ) : null}
             </div>
             <ul className="fw-tac-panel__list">
               {players.map((player) => {
@@ -1517,6 +1581,36 @@ export function GameScreen({
               })}
             </ul>
           </div>
+
+          <div
+            className="fw-tac-split-resizer"
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Resize players list and word log"
+            aria-valuemin={110}
+            aria-valuemax={540}
+            aria-valuenow={playersHeight ?? 320}
+            tabIndex={0}
+            title="Drag to resize Players & Word Log · Double-click to reset"
+            onPointerDown={handlePlayersSplitStart}
+            onDoubleClick={() => commitPlayersHeight(null)}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                const base =
+                  playersHeight ?? playersPanelRef.current?.getBoundingClientRect().height ?? 280;
+                commitPlayersHeight(base + 24);
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                const base =
+                  playersHeight ?? playersPanelRef.current?.getBoundingClientRect().height ?? 280;
+                commitPlayersHeight(base - 24);
+              } else if (e.key === 'Home' || e.key === 'End') {
+                e.preventDefault();
+                commitPlayersHeight(null);
+              }
+            }}
+          />
 
           <div className="fw-tac-panel fw-tac-panel--log">
             <h2 className="fw-tac-panel__title">WORD LOG</h2>
@@ -1659,14 +1753,6 @@ export function GameScreen({
           </footer>
         </aside>
       </div>
-
-      {!readOnly ? (
-        <ShareRoomModal
-          open={shareOpen}
-          roomCode={snapshot.roomCode}
-          onClose={() => setShareOpen(false)}
-        />
-      ) : null}
 
       {!readOnly && snapshot.phase === 'ended' ? (
         <GameOverModal

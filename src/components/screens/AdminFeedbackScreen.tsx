@@ -148,12 +148,12 @@ export function AdminFeedbackScreen({
         <div className="fw-nav-cluster">
           <button
             type="button"
-            className="fw-backlink"
+            className="fw-icon-box-btn"
             onClick={onBack}
             aria-label="Back to profile"
+            title="Back"
           >
-            <ArrowLeft size={15} aria-hidden="true" />
-            <span>Back</span>
+            <ArrowLeft size={16} aria-hidden="true" />
           </button>
         </div>
 

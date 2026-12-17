@@ -11,6 +11,7 @@ import {
   LogOut,
   Mail,
   MessageSquare,
+  Pencil,
   RefreshCw,
   Search,
   Send,
@@ -139,6 +140,9 @@ export function ProfileScreen({
   const [packFilter, setPackFilter] = useState<AvatarPackKey | 'all'>('all');
 
   const [prefsUid, setPrefsUid] = useState<string | null>(user?.uid ?? null);
+  const [profileNameInput, setProfileNameInput] = useState(
+    profile?.displayName ?? user?.displayName ?? nickname,
+  );
   const [bioInput, setBioInput] = useState(() => loadOwnProfilePreferences(user?.uid ?? null).bio);
   const [favoriteModeInput, setFavoriteModeInput] = useState(
     () => loadOwnProfilePreferences(user?.uid ?? null).favoriteMode,
@@ -152,6 +156,7 @@ export function ProfileScreen({
     const nextPrefs = loadOwnProfilePreferences(currentUid);
     setBioInput(nextPrefs.bio);
     setFavoriteModeInput(nextPrefs.favoriteMode);
+    setProfileNameInput(profile?.displayName ?? user?.displayName ?? nickname);
   }
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -236,6 +241,14 @@ export function ProfileScreen({
     uid: user?.uid ?? null,
     enabled: Boolean(user),
   });
+  const cardNameTrimmed = profileNameInput.trim();
+  const cardNameUnchanged =
+    cardNameTrimmed.length >= 2 &&
+    cardNameTrimmed.toLowerCase() === activeDisplayName.trim().toLowerCase();
+  const cardNameCheck = useUsernameAvailability(profileNameInput, {
+    uid: user?.uid ?? null,
+    enabled: activeTab === 'customize',
+  });
 
   if (subView === 'admin' && isAdmin) {
     return (
@@ -261,6 +274,35 @@ export function ProfileScreen({
     setBioBusy(true);
     setBioNotice(null);
     try {
+      let nextDisplayName = activeDisplayName;
+      if (!cardNameUnchanged) {
+        if (cardNameCheck.status === 'taken' || cardNameCheck.status === 'invalid') {
+          setBioNotice({
+            kind: 'err',
+            text: cardNameCheck.detailText || 'Choose a valid, available username.',
+          });
+          return;
+        }
+        const claim = await claimServerUsername(profileNameInput, activeDisplayName);
+        if (!claim.ok) {
+          setBioNotice({
+            kind: 'err',
+            text:
+              claim.reason === 'taken'
+                ? `"${cardNameTrimmed}" is already taken.`
+                : 'Username must be 2–24 characters.',
+          });
+          return;
+        }
+        nextDisplayName = claim.displayName;
+        onNicknameUpdated(nextDisplayName);
+        setEditName(nextDisplayName);
+        if (user) {
+          await updateAccountDisplayName(user, nextDisplayName, avatarId);
+          await onProfileReloaded();
+        }
+      }
+
       const saved = saveOwnProfilePreferences(user?.uid ?? null, {
         bio: bioInput,
         favoriteMode: favoriteModeInput,
@@ -269,16 +311,16 @@ export function ProfileScreen({
       setFavoriteModeInput(saved.favoriteMode);
       if (user?.emailVerified && profile) {
         await syncMyPublicProfile({
-          profile,
+          profile: { ...profile, displayName: nextDisplayName },
           bio: saved.bio,
           favoriteMode: saved.favoriteMode,
         });
       }
-      setBioNotice({ kind: 'ok', text: 'Profile tagline & favorite mode saved.' });
+      setBioNotice({ kind: 'ok', text: 'Profile updated.' });
     } catch (error) {
       setBioNotice({
         kind: 'err',
-        text: error instanceof Error ? error.message : 'Could not save profile preferences.',
+        text: error instanceof Error ? error.message : 'Could not save profile changes.',
       });
     } finally {
       setBioBusy(false);
@@ -649,12 +691,12 @@ export function ProfileScreen({
         <div className="fw-nav-cluster">
           <button
             type="button"
-            className="fw-backlink"
+            className="fw-icon-box-btn"
             onClick={onBack}
             aria-label="Go back"
+            title="Back"
           >
-            <ArrowLeft size={15} aria-hidden="true" />
-            <span>Back</span>
+            <ArrowLeft size={16} aria-hidden="true" />
           </button>
         </div>
 
@@ -736,24 +778,39 @@ export function ProfileScreen({
           </div>
         </div>
 
-        <dl className="fw-profile-stats" aria-label="Career statistics">
-          <div className="fw-profile-stat">
-            <dt>Best Score</dt>
-            <dd className="fw-mono">{computedLocalStats.bestScore.toLocaleString('en-US')}</dd>
-          </div>
-          <div className="fw-profile-stat">
-            <dt>Total Score</dt>
-            <dd className="fw-mono">{computedLocalStats.totalScore.toLocaleString('en-US')}</dd>
-          </div>
-          <div className="fw-profile-stat">
-            <dt>Matches</dt>
-            <dd className="fw-mono">{computedLocalStats.matchesPlayed}</dd>
-          </div>
-          <div className="fw-profile-stat">
-            <dt>Win Rate</dt>
-            <dd className="fw-mono">{winRate}%</dd>
-          </div>
-        </dl>
+        <div className="fw-profile-hero__right">
+          <button
+            type="button"
+            className="fw-btn fw-btn--ghost fw-btn--sm"
+            onClick={() => {
+              setProfileNameInput(activeDisplayName);
+              setBioNotice(null);
+              setActiveTab('customize');
+            }}
+          >
+            <Pencil size={13} aria-hidden="true" />
+            <span>Edit Profile</span>
+          </button>
+
+          <dl className="fw-profile-stats" aria-label="Career statistics">
+            <div className="fw-profile-stat">
+              <dt>Best Score</dt>
+              <dd className="fw-mono">{computedLocalStats.bestScore.toLocaleString('en-US')}</dd>
+            </div>
+            <div className="fw-profile-stat">
+              <dt>Total Score</dt>
+              <dd className="fw-mono">{computedLocalStats.totalScore.toLocaleString('en-US')}</dd>
+            </div>
+            <div className="fw-profile-stat">
+              <dt>Matches</dt>
+              <dd className="fw-mono">{computedLocalStats.matchesPlayed}</dd>
+            </div>
+            <div className="fw-profile-stat">
+              <dt>Win Rate</dt>
+              <dd className="fw-mono">{winRate}%</dd>
+            </div>
+          </dl>
+        </div>
       </section>
 
       {user && !user.emailVerified ? (
@@ -806,10 +863,13 @@ export function ProfileScreen({
           role="tab"
           aria-selected={activeTab === 'customize'}
           className={activeTab === 'customize' ? 'fw-tab-btn fw-tab-btn--active' : 'fw-tab-btn'}
-          onClick={() => setActiveTab('customize')}
+          onClick={() => {
+            setProfileNameInput(activeDisplayName);
+            setActiveTab('customize');
+          }}
         >
-          <Sparkles size={14} aria-hidden="true" />
-          <span>Avatars & Bio</span>
+          <Pencil size={14} aria-hidden="true" />
+          <span>Edit Profile</span>
         </button>
         <button
           type="button"
@@ -829,7 +889,7 @@ export function ProfileScreen({
           onClick={() => setActiveTab('account')}
         >
           <KeyRound size={14} aria-hidden="true" />
-          <span>{user ? 'Account' : 'Sign In'}</span>
+          <span>Account</span>
         </button>
       </div>
 
@@ -1245,6 +1305,37 @@ export function ProfileScreen({
             ) : null}
 
             <form className="fw-stack-sm" onSubmit={handleSaveOwnPrefs}>
+              <label className="fw-field-label" htmlFor="fw-profile-username">
+                Username
+              </label>
+              <div className="fw-input-wrap">
+                <input
+                  id="fw-profile-username"
+                  className={[
+                    'fw-input',
+                    cardNameUnchanged || cardNameCheck.status === 'valid' ? 'fw-input--valid' : '',
+                    !cardNameUnchanged &&
+                    (cardNameCheck.status === 'taken' || cardNameCheck.status === 'invalid')
+                      ? 'fw-input--taken'
+                      : '',
+                    !cardNameUnchanged && cardNameCheck.status === 'taken' ? 'fw-input--has-tag' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={24}
+                  value={profileNameInput}
+                  onChange={(e) => setProfileNameInput(e.target.value)}
+                  placeholder="Enter a unique username"
+                  disabled={bioBusy}
+                />
+                {!cardNameUnchanged && cardNameCheck.status === 'taken' ? (
+                  <span className="fw-input-inline-status">Taken</span>
+                ) : null}
+              </div>
+
               <label className="fw-field-label" htmlFor="fw-profile-bio">
                 Bio / Tagline
               </label>
@@ -1282,7 +1373,7 @@ export function ProfileScreen({
                 disabled={bioBusy}
               >
                 <Check size={15} aria-hidden="true" />
-                <span>{bioBusy ? 'Saving…' : 'Save Profile Card'}</span>
+                <span>{bioBusy ? 'Saving…' : 'Save Profile'}</span>
               </button>
             </form>
           </section>

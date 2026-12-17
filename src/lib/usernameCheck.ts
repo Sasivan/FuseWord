@@ -11,6 +11,28 @@ export type UsernameCheckState = {
   detailText: string;
 };
 
+export const RANDOM_PLAYER_NAMES = [
+  'Cinder',
+  'Flint',
+  'Kestrel',
+  'Quartz',
+  'Bramble',
+  'Spark',
+  'Viper',
+  'Cobalt',
+  'Ember',
+  'Falcon',
+  'Cipher',
+  'Tinder',
+] as const;
+
+export function pickDefaultNickname(): string {
+  const base =
+    RANDOM_PLAYER_NAMES[Math.floor(Math.random() * RANDOM_PLAYER_NAMES.length)] ?? 'Spark';
+  const suffix = Math.floor(10 + Math.random() * 89);
+  return `${base}${suffix}`;
+}
+
 export function getClientUsernameToken(): string {
   if (typeof window === 'undefined') return 'server';
   try {

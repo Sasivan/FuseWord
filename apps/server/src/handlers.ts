@@ -892,6 +892,33 @@ export function createLobbyHandlers(
         return;
       }
 
+      case 'update-nickname': {
+        if (!binding) {
+          socket.emit(MESSAGE_EVENT, errorMessage('not-in-room'));
+          return;
+        }
+
+        const { lobby, member } = binding;
+        if (lobby.phase === 'running') {
+          socket.emit(MESSAGE_EVENT, errorMessage('malformed-message'));
+          return;
+        }
+
+        const nickname = sanitizeNickname(message.nickname);
+        if (!nickname) {
+          socket.emit(MESSAGE_EVENT, errorMessage('invalid-nickname'));
+          return;
+        }
+
+        member.nickname = nickname;
+        if (message.avatarId !== undefined) {
+          member.avatarId = message.avatarId;
+        }
+        service.touch(lobby, nowMs);
+        broadcastRoomState(lobby.code, true);
+        return;
+      }
+
       case 'leave-room': {
         if (!binding) {
           socket.emit(MESSAGE_EVENT, errorMessage('not-in-room'));
