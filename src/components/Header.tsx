@@ -40,6 +40,7 @@ type HeaderProps = {
   onDeclineLobbyInvite?: (invite: LobbyInviteItem) => Promise<void> | void;
   onAcceptFriendRequest?: (request: FriendRequestItem) => Promise<void> | void;
   onDeclineFriendRequest?: (request: FriendRequestItem) => Promise<void> | void;
+  previewNotifOpen?: boolean;
 };
 
 export function Header({
@@ -64,9 +65,10 @@ export function Header({
   onDeclineLobbyInvite,
   onAcceptFriendRequest,
   onDeclineFriendRequest,
+  previewNotifOpen = false,
 }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(previewNotifOpen);
   const [busyNotifId, setBusyNotifId] = useState<string | null>(null);
   const menuWrapRef = useRef<HTMLDivElement>(null);
   const notifWrapRef = useRef<HTMLDivElement>(null);

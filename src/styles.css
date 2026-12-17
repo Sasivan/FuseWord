@@ -7260,6 +7260,282 @@ body:hover::-webkit-scrollbar-thumb,
   }
 }
 
+/* ======================================================================
+   Export Screenshots Panel & Google Drive Connect Button
+   ====================================================================== */
+
+.gsi-material-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  padding: 0 14px;
+  border: 1px solid #747775;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1f1f1f;
+  font-family: 'Roboto', var(--fw-font-sans, sans-serif);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.gsi-material-button:hover:not(:disabled) {
+  background: #f6f8fc;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
+}
+
+.gsi-material-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.gsi-material-button-content-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.gsi-material-button-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+}
+
+.fw-export-drive-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: var(--fw-radius-sm);
+  border: 1px solid color-mix(in srgb, #10b981 42%, var(--fw-border));
+  background: color-mix(in srgb, #10b981 12%, var(--fw-surface-2));
+  color: var(--fw-text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.fw-export-sizes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fw-export-size-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 13px;
+  border-radius: var(--fw-radius-sm);
+  border: 1px solid var(--fw-border);
+  background: var(--fw-surface-2);
+  color: var(--fw-text-2);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.fw-export-size-btn:hover:not(:disabled) {
+  border-color: var(--fw-border-strong);
+  color: var(--fw-text);
+}
+
+.fw-export-size-btn--on {
+  border-color: color-mix(in srgb, var(--fw-accent) 65%, var(--fw-border));
+  background: color-mix(in srgb, var(--fw-accent) 14%, var(--fw-surface-2));
+  color: var(--fw-text);
+}
+
+.fw-export-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fw-export-target-groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.fw-export-target-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--fw-radius-sm);
+  border: 1px solid var(--fw-border);
+  background: var(--fw-surface-2);
+}
+
+.fw-export-group-label {
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-size: 11px;
+  color: var(--fw-text-2);
+}
+
+.fw-export-target-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 6px;
+}
+
+.fw-export-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--fw-radius-sm);
+  border: 1px solid transparent;
+  background: var(--fw-surface);
+  color: var(--fw-text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.fw-export-check--on {
+  border-color: color-mix(in srgb, var(--fw-accent) 42%, var(--fw-border));
+  color: var(--fw-text);
+}
+
+.fw-export-check input {
+  accent-color: var(--fw-accent);
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.fw-export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.fw-export-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--fw-radius-sm);
+  border: 1px solid var(--fw-border);
+  background: var(--fw-surface-2);
+}
+
+.fw-export-progress__track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--fw-surface);
+  overflow: hidden;
+}
+
+.fw-export-progress__fill {
+  height: 100%;
+  background: var(--fw-accent);
+  transition: width 160ms ease;
+}
+
+.fw-export-drive-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--fw-radius-sm);
+  border: 1px solid color-mix(in srgb, var(--fw-accent) 55%, var(--fw-border));
+  background: color-mix(in srgb, var(--fw-accent) 10%, var(--fw-surface-2));
+}
+
+.fw-export-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.fw-export-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--fw-radius-sm);
+  border: 1px solid var(--fw-border);
+  background: var(--fw-surface-2);
+  overflow: hidden;
+}
+
+.fw-export-card__thumb-btn {
+  display: block;
+  width: 100%;
+  height: 168px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--fw-border);
+  background: var(--fw-bg);
+  cursor: zoom-in;
+  overflow: hidden;
+}
+
+.fw-export-card__img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  display: block;
+}
+
+.fw-export-card__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px;
+}
+
+.fw-export-card__title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fw-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fw-export-lightbox {
+  width: min(96vw, 1120px);
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fw-export-lightbox__scroll {
+  overflow: auto;
+  max-height: calc(92vh - 90px);
+  border: 1px solid var(--fw-border);
+  border-radius: var(--fw-radius-sm);
+  background: var(--fw-bg);
+}
+
+.fw-export-lightbox__img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+
+@media (max-width: 760px) {
+  .fw-export-target-groups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

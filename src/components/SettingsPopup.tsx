@@ -26,6 +26,7 @@ type SettingsPopupProps = {
   themeId: AppThemeId;
   onSelectTheme: (themeId: AppThemeId) => void;
   inviteProps?: InviteFriendsSharedProps;
+  initialSubPage?: SettingsSubPage;
 };
 
 function SettingsPopupBody({
@@ -35,11 +36,12 @@ function SettingsPopupBody({
   themeId,
   onSelectTheme,
   inviteProps,
+  initialSubPage = 'main',
 }: Omit<SettingsPopupProps, 'open'>) {
   const panelRef = useRef<HTMLDivElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const [volume, setVolume] = useState(() => getSoundVolume());
-  const [subPage, setSubPage] = useState<SettingsSubPage>('main');
+  const [subPage, setSubPage] = useState<SettingsSubPage>(initialSubPage);
 
   useEffect(() => {
     returnFocusRef.current = document.activeElement as HTMLElement | null;

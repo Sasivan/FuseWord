@@ -867,6 +867,7 @@ export function ScreenRouter() {
         profile={userProfile}
         nickname={nickname}
         avatarId={avatarId}
+        themeId={themeId}
         matchHistory={userGameHistory}
         currentRoomCode={snapshot?.roomCode ?? null}
         social={socialState}

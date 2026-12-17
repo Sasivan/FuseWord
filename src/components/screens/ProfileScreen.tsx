@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
+  Camera,
   Check,
   Clock,
   Eye,
@@ -72,6 +73,8 @@ import {
   type SocialState,
 } from '../../lib/social.js';
 import type { ProfileModalTarget } from '../PlayerProfileModal.js';
+import { getTheme, type AppThemeId } from '../../lib/light-mode.js';
+import { ExportScreenshotsPanel } from '../ExportScreenshotsPanel.js';
 import { FeedbackScreen } from './FeedbackScreen.js';
 import { AdminFeedbackScreen } from './AdminFeedbackScreen.js';
 
@@ -80,6 +83,7 @@ type ProfileScreenProps = {
   profile: UserProfileDoc | null;
   nickname: string;
   avatarId: string;
+  themeId?: AppThemeId;
   matchHistory: UserGameHistoryEntry[];
   currentRoomCode: string | null;
   social: SocialState;
@@ -96,7 +100,7 @@ type ProfileScreenProps = {
 };
 
 type AuthTab = 'signin' | 'signup' | 'forgot';
-type ProfileTab = 'social' | 'customize' | 'history' | 'account';
+type ProfileTab = 'social' | 'customize' | 'history' | 'export' | 'account';
 type ProfileSubView = 'overview' | 'feedback' | 'admin';
 
 function formatMatchDuration(sec: number): string {
@@ -110,6 +114,7 @@ export function ProfileScreen({
   profile,
   nickname,
   avatarId,
+  themeId,
   matchHistory,
   currentRoomCode,
   social,
@@ -884,6 +889,16 @@ export function ProfileScreen({
         <button
           type="button"
           role="tab"
+          aria-selected={activeTab === 'export'}
+          className={activeTab === 'export' ? 'fw-tab-btn fw-tab-btn--active' : 'fw-tab-btn'}
+          onClick={() => setActiveTab('export')}
+        >
+          <Camera size={14} aria-hidden="true" />
+          <span>Export</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={activeTab === 'account'}
           className={activeTab === 'account' ? 'fw-tab-btn fw-tab-btn--active' : 'fw-tab-btn'}
           onClick={() => setActiveTab('account')}
@@ -1572,6 +1587,18 @@ export function ProfileScreen({
             </ul>
           )}
         </section>
+      ) : activeTab === 'export' ? (
+        <ExportScreenshotsPanel
+          context={{
+            themeId: themeId ?? getTheme(),
+            nickname: activeDisplayName,
+            avatarId,
+            user,
+            profile,
+            matchHistory,
+            social,
+          }}
+        />
       ) : !user ? (
         <section className="fw-card fw-stack" aria-label="Account sign in">
           <div className="fw-stack-sm">

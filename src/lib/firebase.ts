@@ -40,6 +40,10 @@ import { DEFAULT_AVATAR_ID, isValidAvatarId } from './avatars.js';
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 export const FIREBASE_AUTH_PROVIDERS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`;
 export const ADMIN_EMAIL = 'sasivan177@gmail.com';
+export const GOOGLE_DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
+
+let cachedDriveAccessToken: string | null = null;
+let driveAuthInProgress = false;
 
 export function isAdminUser(user: User | null | undefined): boolean {
   return Boolean(
@@ -309,7 +313,40 @@ export function formatAuthError(error: unknown): { message: string; isProviderDi
 }
 
 export function subscribeAuth(callback: (user: User | null) => void): () => void {
-  return onAuthStateChanged(auth, callback);
+  return onAuthStateChanged(auth, (user) => {
+    if (!user && !driveAuthInProgress) {
+      cachedDriveAccessToken = null;
+    }
+    callback(user);
+  });
+}
+
+export function getDriveAccessToken(): string | null {
+  return cachedDriveAccessToken;
+}
+
+export function clearDriveAccessToken(): void {
+  cachedDriveAccessToken = null;
+}
+
+export async function connectGoogleDrive(): Promise<{ user: User; accessToken: string }> {
+  const provider = new GoogleAuthProvider();
+  for (const scope of GOOGLE_DRIVE_SCOPES) {
+    provider.addScope(scope);
+  }
+  provider.setCustomParameters({ prompt: 'select_account' });
+  driveAuthInProgress = true;
+  try {
+    const result = await signInWithPopup(auth, provider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (!credential?.accessToken) {
+      throw new Error('Could not obtain Google Drive permission token. Please try again.');
+    }
+    cachedDriveAccessToken = credential.accessToken;
+    return { user: result.user, accessToken: cachedDriveAccessToken };
+  } finally {
+    driveAuthInProgress = false;
+  }
 }
 
 export async function signUpWithEmail(params: {
@@ -367,6 +404,7 @@ export async function refreshAuthUser(user: User): Promise<User> {
 }
 
 export async function signOutUser(): Promise<void> {
+  cachedDriveAccessToken = null;
   await signOut(auth);
 }
 
