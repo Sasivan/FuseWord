@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { useGSAP } from '@gsap/react';
-import { ArrowLeft, Home, Lock, LogOut, SendHorizontal, Settings } from 'lucide-react';
+import { ArrowLeft, Home, Lock, LogOut, SendHorizontal, Share2 } from 'lucide-react';
 import type {
   ClientPlayer,
   ClientSnapshot,
@@ -9,17 +9,16 @@ import type {
   RoomSettings,
   ServerMessage,
 } from '@fuseword/protocol';
-import { getAvatarDataUri } from '../lib/avatars.js';
 import type { WordLogEntry } from '../lib/matchArchive.js';
-import {
-  playSound,
-  startAmbient,
-  stopAllAmbient,
-  stopAmbient,
-} from '../lib/sounds.js';
+import type { UserGameHistoryEntry } from '../lib/cookies.js';
+import { PlayerAvatar } from './PlayerAvatar.js';
+import { RankIcon } from './RankIcon.js';
+import { LiquidSyllableTiles } from './LiquidSyllableTiles.js';
+import type { SocialState } from '../lib/social.js';
 import type { PreviewPlayer } from './PlayerRow.js';
 import { GameOverModal } from './GameOverModal.js';
 import type { ProfileModalTarget } from './PlayerProfileModal.js';
+import { ShareRoomModal } from './ShareRoomModal.js';
 
 gsap.registerPlugin(useGSAP);
 
@@ -52,7 +51,6 @@ type GameScreenProps = {
   onLeave: () => void;
   onLeaveMatch?: () => void;
   lightMode: boolean;
-  muted: boolean;
   lastError: ErrorCode | null;
   lastEvent: ServerMessage | null;
   onChooseTarget?: (targetId: string) => void;
@@ -60,7 +58,6 @@ type GameScreenProps = {
   onStartMatch?: () => void;
   onUpdateSettings: (settings: RoomSettings) => void;
   onReturnToLobby: () => void;
-  onOpenSettings?: () => void;
   onInspectPlayer?: (target: ProfileModalTarget) => void;
   onMatchSnapshotUpdate?: (result: MatchCompleteReport) => void;
   onMatchComplete?: (result: MatchCompleteReport) => void;
@@ -68,6 +65,16 @@ type GameScreenProps = {
   initialWordLog?: WordLogEntry[];
   onBackFromReplay?: () => void;
   onHomeFromReplay?: () => void;
+  social?: SocialState;
+  myUid?: string | null;
+  myName?: string;
+  myAvatarId?: string;
+  isSignedIn?: boolean;
+  onRefreshSocial?: () => Promise<void> | void;
+  onInviteToLobby?: (targetUid: string, targetName: string) => Promise<void> | void;
+  onRequestSignIn?: () => void;
+  onArenaCenterChange?: (centerX: number | null) => void;
+  matchHistory?: UserGameHistoryEntry[];
 };
 
 function toPreviewPlayer(player: ClientPlayer): PreviewPlayer {
@@ -77,6 +84,7 @@ function toPreviewPlayer(player: ClientPlayer): PreviewPlayer {
     lives: player.lives,
     score: player.score,
     avatarId: player.avatarId,
+    avatarUrl: player.avatarUrl,
     isBot: player.isBot,
     botGradeLabel: player.botGradeLabel,
     botLevel: player.botLevel,
@@ -197,7 +205,7 @@ function useFuseCountdown(
           ? { ...prev, now: tick }
           : { key: activeKey, start: startedAt, duration: durationMs, now: tick },
       );
-    }, 60);
+    }, 200);
     return () => {
       window.clearTimeout(initTimer);
       window.clearInterval(interval);
@@ -445,24 +453,32 @@ function OperativeAvatar({
 
 const AVATAR_RING_RADIUS = 25;
 const AVATAR_RING_CIRCUMFERENCE = 2 * Math.PI * AVATAR_RING_RADIUS;
-
 function AvatarTimerRing({
   isHolder,
   burnActive,
-  burnProgress,
+  burnDurationMs,
+  burnKey,
   isOut,
   isBot,
   avatarId,
+  avatarUrl,
 }: {
   isHolder: boolean;
   burnActive: boolean;
-  burnProgress: number;
+  burnDurationMs: number | null;
+  burnKey: string;
   isOut: boolean;
   isBot: boolean;
   avatarId?: string;
+  avatarUrl?: string;
 }) {
-  const remainingFraction = isHolder && burnActive ? Math.max(0, 1 - burnProgress) : 0;
-  const dashOffset = AVATAR_RING_CIRCUMFERENCE * (1 - remainingFraction);
+  const showRing = isHolder && burnActive && burnDurationMs !== null && burnDurationMs > 0;
+  const ringStyle: CSSProperties | undefined = showRing
+    ? ({
+        '--fw-ring-len': `${AVATAR_RING_CIRCUMFERENCE}`,
+        animationDuration: `${burnDurationMs}ms`,
+      } as CSSProperties)
+    : undefined;
 
   return (
     <span className="fw-tac-node__avatar-wrap" aria-hidden="true">
@@ -479,22 +495,24 @@ function AvatarTimerRing({
                 : 'fw-tac-node__ring-track'
           }
         />
-        {isHolder && burnActive ? (
+        {showRing ? (
           <circle
+            key={burnKey}
             cx="28"
             cy="28"
             r={AVATAR_RING_RADIUS}
             className="fw-tac-node__ring-progress"
             strokeDasharray={AVATAR_RING_CIRCUMFERENCE}
-            strokeDashoffset={dashOffset}
             transform="rotate(-90 28 28)"
+            style={ringStyle}
           />
         ) : null}
       </svg>
       <span className="fw-tac-node__avatar">
-        {avatarId ? (
-          <img
-            src={getAvatarDataUri(avatarId)}
+        {avatarId || avatarUrl ? (
+          <PlayerAvatar
+            avatarId={avatarId}
+            avatarUrl={avatarUrl}
             alt=""
             className="fw-tac-node__avatar-img"
           />
@@ -549,7 +567,6 @@ export function GameScreen({
   onLeave,
   onLeaveMatch,
   lightMode,
-  muted,
   lastError,
   lastEvent,
   onChooseTarget,
@@ -557,7 +574,6 @@ export function GameScreen({
   onStartMatch,
   onUpdateSettings,
   onReturnToLobby,
-  onOpenSettings,
   onInspectPlayer,
   onMatchSnapshotUpdate,
   onMatchComplete,
@@ -565,8 +581,19 @@ export function GameScreen({
   initialWordLog,
   onBackFromReplay,
   onHomeFromReplay,
+  social,
+  myUid = null,
+  myName = 'Player',
+  myAvatarId,
+  isSignedIn,
+  onRefreshSocial,
+  onInviteToLobby,
+  onRequestSignIn,
+  onArenaCenterChange,
+  matchHistory,
 }: GameScreenProps) {
   type ExplosionState = {
+    seq: number;
     holderId: string;
     livesLeft: number;
     eliminated: boolean;
@@ -574,7 +601,9 @@ export function GameScreen({
   } | null;
 
   const [word, setWord] = useState('');
+  const [shareOpen, setShareOpen] = useState(false);
   const [explosion, setExplosion] = useState<ExplosionState>(null);
+  const explosionSeqRef = useRef(0);
   const [rejectedFlash, setRejectedFlash] = useState(false);
   const [bombPhase, setBombPhase] = useState<'idle' | 'passed' | 'exploded'>('idle');
   const [streak, setStreak] = useState(0);
@@ -760,12 +789,26 @@ export function GameScreen({
       setOrbitSize((prev) =>
         prev.width === next.width && prev.height === next.height ? prev : next,
       );
+      if (onArenaCenterChange) {
+        const arenaEl = node.closest('.fw-tac__arena');
+        if (arenaEl) {
+          const arenaRect = arenaEl.getBoundingClientRect();
+          onArenaCenterChange(Math.round(arenaRect.left + arenaRect.width / 2));
+        }
+      }
     };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
+    const arenaNode = node.closest('.fw-tac__arena');
+    if (arenaNode) observer.observe(arenaNode);
+    window.addEventListener('resize', update);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', update);
+      onArenaCenterChange?.(null);
+    };
+  }, [onArenaCenterChange]);
 
   const players = useMemo(() => snapshot.players.map(toPreviewPlayer), [snapshot.players]);
   const holder = players.find((p) => p.id === snapshot.holderId) ?? null;
@@ -810,7 +853,8 @@ export function GameScreen({
 
   const burnActive =
     !readOnly && running && !halted && !awaitingChoice && snapshot.holderId !== null && snapshot.fuseDurationMs !== null;
-  const { progress: burnProgress, remainingMs } = useFuseCountdown(
+  const burnKey = `${snapshot.holderId ?? 'none'}:${round}:${turnTick}:${snapshot.fuseDurationMs ?? 0}`;
+  const { remainingMs } = useFuseCountdown(
     snapshot.fuseDurationMs,
     burnActive,
     `${snapshot.holderId ?? 'none'}:${round}:${turnTick}`,
@@ -820,19 +864,6 @@ export function GameScreen({
   useEffect(() => {
     if (!readOnly && running && iAmHolder && !awaitingChoice) inputRef.current?.focus();
   }, [readOnly, running, iAmHolder, awaitingChoice, turnKey]);
-
-  useEffect(() => {
-    if (!readOnly && running && !halted && !awaitingChoice && !explosion && !muted) {
-      startAmbient('ticking');
-      startAmbient('fuse');
-    } else {
-      stopAllAmbient();
-    }
-  }, [readOnly, running, halted, awaitingChoice, explosion, muted]);
-
-  useEffect(() => {
-    return () => stopAllAmbient();
-  }, []);
 
   const runShakeTween = contextSafe((el: HTMLInputElement) => {
     gsap.fromTo(
@@ -877,8 +908,6 @@ export function GameScreen({
         const fromPlayer = players.find((p) => p.id === eventToProcess.fromPlayerId);
         setRejectedFlash(false);
         setWord('');
-        playSound('accept');
-        playSound('pass');
         if (eventToProcess.fromPlayerId === myPlayerId) {
           setStreak((prev) => prev + 1);
           const pts = eventToProcess.pointsAwarded ?? 0;
@@ -917,7 +946,6 @@ export function GameScreen({
         animRef.current.playPassAnimation();
       } else if (eventToProcess.type === 'word-rejected') {
         if (!eventToProcess.byPlayerId || eventToProcess.byPlayerId === myPlayerId) {
-          playSound('reject');
           animRef.current.shakeInput();
         }
         if (eventToProcess.reason === 'already-used' && eventToProcess.word) {
@@ -938,7 +966,9 @@ export function GameScreen({
         }
       } else if (eventToProcess.type === 'explosion') {
         const holderPlayer = players.find((p) => p.id === eventToProcess.holderId);
+        explosionSeqRef.current += 1;
         setExplosion({
+          seq: explosionSeqRef.current,
           holderId: eventToProcess.holderId,
           livesLeft: eventToProcess.livesLeft,
           eliminated: eventToProcess.eliminated,
@@ -949,9 +979,6 @@ export function GameScreen({
         setRejectedFlash(false);
         setTurnTick((t) => t + 1);
         if (eventToProcess.holderId === myPlayerId) setStreak(0);
-        stopAmbient('ticking', 120);
-        stopAmbient('fuse', 120);
-        if (!eventToProcess.forfeited) playSound('explosion');
         const actorName = holderPlayer?.name ?? 'Fuse';
         const blastMeta = eventToProcess.forfeited
           ? 'Forfeited'
@@ -999,7 +1026,6 @@ export function GameScreen({
           ].slice(0, 40),
         );
         setTurnTick((t) => t + 1);
-        playSound('pass');
         animRef.current.playPassAnimation();
       }
     }, 0);
@@ -1020,12 +1046,10 @@ export function GameScreen({
     if (readOnly) return;
     const normalised = word.trim().toLowerCase();
     if (!normalised) {
-      playSound('reject');
       shakeInput();
       return;
     }
     if (!targetId) {
-      playSound('reject');
       shakeInput();
       return;
     }
@@ -1034,7 +1058,6 @@ export function GameScreen({
 
   useEffect(() => {
     if (!readOnly && lastError) {
-      playSound('reject');
       animRef.current.shakeInput();
     }
   }, [lastError, readOnly]);
@@ -1190,7 +1213,47 @@ export function GameScreen({
             style={{ '--fw-tac-ring': `${ringRadius}px` } as React.CSSProperties}
           >
             <RadarRings ringRadius={ringRadius} size={orbitSize} />
-            {explosion ? <div className="fw-tac-blast-ring" aria-hidden="true" /> : null}
+            {explosion ? (
+              <div
+                key={explosion.seq}
+                className="fw-tac-blast-wrap"
+                aria-hidden="true"
+              >
+                <span className="fw-tac-blast-ring" />
+                <span className="fw-tac-blast-ring fw-tac-blast-ring--echo" />
+                <svg className="fw-tac-blast-particles" viewBox="0 0 200 200">
+                  {Array.from({ length: 28 }, (_, i) => {
+                    const angle = (i / 28) * Math.PI * 2 + (i % 3) * 0.08;
+                    const r = 64 + (i % 4) * 5;
+                    const cx = 100 + Math.cos(angle) * r;
+                    const cy = 100 + Math.sin(angle) * r;
+                    const size = 1.6 + (i % 3) * 0.9;
+                    return (
+                      <circle
+                        key={i}
+                        cx={cx.toFixed(1)}
+                        cy={cy.toFixed(1)}
+                        r={size.toFixed(1)}
+                      />
+                    );
+                  })}
+                  {Array.from({ length: 18 }, (_, i) => {
+                    const angle = (i / 18) * Math.PI * 2 + 0.17;
+                    const r = 48 + (i % 3) * 4;
+                    const cx = 100 + Math.cos(angle) * r;
+                    const cy = 100 + Math.sin(angle) * r;
+                    return (
+                      <circle
+                        key={`in-${i}`}
+                        cx={cx.toFixed(1)}
+                        cy={cy.toFixed(1)}
+                        r={i % 2 === 0 ? '2' : '1.3'}
+                      />
+                    );
+                  })}
+                </svg>
+              </div>
+            ) : null}
             <DynamiteCore
               lit={burnActive}
               remainingMs={remainingMs}
@@ -1265,10 +1328,12 @@ export function GameScreen({
                     <AvatarTimerRing
                       isHolder={isHolder}
                       burnActive={burnActive}
-                      burnProgress={burnProgress}
+                      burnDurationMs={snapshot.fuseDurationMs}
+                      burnKey={burnKey}
                       isOut={isOut}
                       isBot={player.isBot}
                       avatarId={player.avatarId}
+                      avatarUrl={player.avatarUrl}
                     />
                     <div className="fw-tac-node__tag">
                       <span className="fw-tac-node__name">
@@ -1320,20 +1385,14 @@ export function GameScreen({
             ) : null}
 
             <div className="fw-tac-syllable fw-tac-syllable--compact">
-              <div
-                className="fw-tac-syllable__tiles"
-                aria-label={`Current syllable ${snapshot.currentSyllable?.toUpperCase() ?? ''}`}
-              >
-                {syllableChars.length > 0 ? (
-                  syllableChars.map((letter, index) => (
-                    <span key={`${letter}-${index}`} className="fw-tac-syllable__tile">
-                      {letter}
-                    </span>
-                  ))
-                ) : (
-                  <span className="fw-tac-syllable__tile fw-tac-syllable__tile--empty">?</span>
-                )}
-              </div>
+              <LiquidSyllableTiles
+                letters={syllableChars}
+                active={burnActive}
+                frozen={Boolean(explosion)}
+                durationMs={snapshot.fuseDurationMs}
+                resetKey={burnKey}
+                ariaLabel={`Current syllable ${snapshot.currentSyllable?.toUpperCase() ?? ''}`}
+              />
             </div>
 
             {snapshot.activeConstraintHint ? (
@@ -1403,16 +1462,32 @@ export function GameScreen({
                   value={readOnly ? '' : word}
                   onChange={(event) => {
                     if (readOnly) return;
-                    setWord(event.target.value);
+                    const nextVal = event.target.value;
+                    setWord(nextVal);
                     if (rejectedFlash) setRejectedFlash(false);
                   }}
-                  placeholder={inputPlaceholder}
+                  placeholder={
+                    !readOnly && iAmHolder && !awaitingChoice && syllableChars.length > 0
+                      ? ''
+                      : inputPlaceholder
+                  }
                   autoComplete="off"
                   autoCapitalize="none"
                   spellCheck={false}
                   enterKeyHint="send"
                   disabled={readOnly || !iAmHolder || awaitingChoice}
                 />
+                {!readOnly && iAmHolder && !awaitingChoice && !word && syllableChars.length > 0 ? (
+                  <div className="fw-tac-form__hint" aria-hidden="true">
+                    <span className="fw-tac-form__hint-code fw-mono">
+                      `
+                      <span className="fw-tac-form__hint-syl">
+                        {snapshot.currentSyllable?.toUpperCase()}
+                      </span>
+                      `
+                    </span>
+                  </div>
+                ) : null}
                 {!readOnly && iAmHolder && !awaitingChoice && word ? (
                   <div className="fw-tac-form__mirror" aria-hidden="true">
                     {syllableSegments(word, snapshot.currentSyllable).map((seg, index) =>
@@ -1519,32 +1594,52 @@ export function GameScreen({
                       .join(' ')}
                   >
                     <div className="fw-tac-strip__info">
-                      <span className="fw-tac-strip__name">
-                        {onInspectPlayer ? (
-                          <button
-                            type="button"
-                            className="fw-player-link fw-tac-strip__name-btn"
-                            onClick={() =>
-                              onInspectPlayer({
-                                nickname: player.name,
-                                avatarId: player.avatarId,
-                                isBot: player.isBot,
-                                botGradeLabel: player.botGradeLabel,
-                                score: player.score,
-                                lives: player.lives,
-                              })
-                            }
-                          >
-                            {player.name.toUpperCase()}
-                          </button>
-                        ) : (
-                          player.name.toUpperCase()
-                        )}
-                        {player.id === myPlayerId ? ' (YOU)' : ''}
-                        {player.isBot
-                          ? ` • ${(player.botGradeLabel ?? 'BOT').toUpperCase()}`
-                          : ''}
-                      </span>
+                      <div className="fw-tac-strip__row">
+                        <span className="fw-tac-strip__avatar-wrap" aria-hidden="true">
+                          {player.avatarId || player.avatarUrl ? (
+                            <PlayerAvatar
+                              avatarId={player.avatarId}
+                              avatarUrl={player.avatarUrl}
+                              alt=""
+                              className="fw-tac-strip__avatar"
+                            />
+                          ) : (
+                            <OperativeAvatar isBot={player.isBot} isHolder={isHolder} />
+                          )}
+                        </span>
+                        <span className="fw-tac-strip__name">
+                          {onInspectPlayer ? (
+                            <button
+                              type="button"
+                              className="fw-player-link fw-tac-strip__name-btn"
+                              onClick={() =>
+                                onInspectPlayer({
+                                  nickname: player.name,
+                                  avatarId: player.avatarId,
+                                  avatarUrl: player.avatarUrl,
+                                  isBot: player.isBot,
+                                  botGradeLabel: player.botGradeLabel,
+                                  score: player.score,
+                                  lives: player.lives,
+                                })
+                              }
+                            >
+                              {player.name.toUpperCase()}
+                            </button>
+                          ) : (
+                            player.name.toUpperCase()
+                          )}
+                          {player.id === myPlayerId ? ' (YOU)' : ''}
+                        </span>
+                        {player.isBot ? (
+                          <RankIcon
+                            tier={player.botGradeLabel ?? 'bronze'}
+                            size={14}
+                            className="fw-tac-strip__rank-icon"
+                            title={player.botGradeLabel ?? 'Bot'}
+                          />
+                        ) : null}
+                      </div>
                       <span
                         className={
                           isHolder
@@ -1717,15 +1812,15 @@ export function GameScreen({
               ) : null}
             </div>
             <div className="fw-tac-sidebar__actions">
-              {onOpenSettings ? (
+              {!readOnly ? (
                 <button
                   type="button"
-                  className="fw-tac-setting-box"
-                  onClick={onOpenSettings}
-                  aria-label="Open audio and theme settings"
-                  title="Settings"
+                  className="fw-tac-leave-box fw-tac-share-box"
+                  onClick={() => setShareOpen(true)}
+                  aria-label={(isSignedIn ?? Boolean(myUid)) ? 'Invite friends to room' : 'Share room code and link'}
+                  title={(isSignedIn ?? Boolean(myUid)) ? 'Invite friends' : 'Share room'}
                 >
-                  <Settings size={16} aria-hidden="true" />
+                  <Share2 size={16} aria-hidden="true" />
                 </button>
               ) : null}
               <button
@@ -1754,6 +1849,29 @@ export function GameScreen({
         </aside>
       </div>
 
+      {!readOnly ? (
+        <ShareRoomModal
+          open={shareOpen}
+          roomCode={snapshot.roomCode}
+          myUid={myUid}
+          myName={myName}
+          myAvatarId={myAvatarId}
+          isSignedIn={isSignedIn ?? Boolean(myUid)}
+          social={social}
+          onRefreshSocial={onRefreshSocial}
+          onInviteToLobby={onInviteToLobby}
+          onOpenPlayerModal={(target) => {
+            setShareOpen(false);
+            onInspectPlayer?.(target);
+          }}
+          onRequestSignIn={() => {
+            setShareOpen(false);
+            onRequestSignIn?.();
+          }}
+          onClose={() => setShareOpen(false)}
+        />
+      ) : null}
+
       {!readOnly && snapshot.phase === 'ended' ? (
         <GameOverModal
           snapshot={snapshot}
@@ -1764,6 +1882,10 @@ export function GameScreen({
           onReturnToLobby={onReturnToLobby}
           onLeaveRoom={onLeave}
           onInspectPlayer={onInspectPlayer}
+          isSignedIn={isSignedIn ?? Boolean(myUid)}
+          uid={myUid ?? null}
+          onRequestSignIn={onRequestSignIn}
+          matchHistory={matchHistory}
         />
       ) : null}
     </main>

@@ -1,4 +1,5 @@
 import { createAvatar, type Style } from '@dicebear/core';
+import { getCookie, setCookie } from './cookies.js';
 import {
   adventurer,
   botttsNeutral,
@@ -150,6 +151,86 @@ export function isValidAvatarId(id: string | null | undefined): id is string {
   return typeof id === 'string' && AVATAR_MAP.has(id);
 }
 
+export function sanitizeAvatarUrl(url: string | null | undefined): string | undefined {
+  if (typeof url !== 'string') return undefined;
+  const trimmed = url.trim();
+  if (trimmed.length < 10) return undefined;
+  if (
+    trimmed.startsWith('data:image/jpeg;base64,') ||
+    trimmed.startsWith('data:image/png;base64,') ||
+    trimmed.startsWith('data:image/webp;base64,')
+  ) {
+    if (trimmed.length > 260_000) return undefined;
+    return trimmed;
+  }
+  if (trimmed.length > 512) return undefined;
+  if (!trimmed.startsWith('https://') || /\s/.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+export const CUSTOM_AVATAR_EVENT = 'fuseword:custom-avatar-change';
+
+export type AvatarSourceMode = 'catalog' | 'custom' | 'google';
+
+function customAvatarStorageKey(uid?: string | null): string {
+  return uid ? `fuseword.customAvatar.${uid}` : 'fuseword.customAvatar.guest';
+}
+
+function avatarSourceStorageKey(uid?: string | null): string {
+  return uid ? `fuseword.avatarSource.${uid}` : 'fuseword.avatarSource.guest';
+}
+
+export function loadAvatarSourceMode(uid?: string | null): AvatarSourceMode {
+  try {
+    const raw = window.localStorage.getItem(avatarSourceStorageKey(uid));
+    if (raw === 'catalog' || raw === 'custom' || raw === 'google') return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return loadCustomAvatarDataUrl(uid) ? 'custom' : 'google';
+}
+
+export function storeAvatarSourceMode(mode: AvatarSourceMode, uid?: string | null): void {
+  try {
+    window.localStorage.setItem(avatarSourceStorageKey(uid), mode);
+    window.dispatchEvent(new Event(CUSTOM_AVATAR_EVENT));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadCustomAvatarDataUrl(uid?: string | null): string | undefined {
+  try {
+    const raw = window.localStorage.getItem(customAvatarStorageKey(uid));
+    return sanitizeAvatarUrl(raw);
+  } catch {
+    return undefined;
+  }
+}
+
+export function storeCustomAvatarDataUrl(dataUrl: string, uid?: string | null): boolean {
+  const safe = sanitizeAvatarUrl(dataUrl);
+  if (!safe) return false;
+  try {
+    window.localStorage.setItem(customAvatarStorageKey(uid), safe);
+    window.localStorage.setItem(avatarSourceStorageKey(uid), safe.startsWith('https://') ? 'google' : 'custom');
+    window.dispatchEvent(new Event(CUSTOM_AVATAR_EVENT));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearCustomAvatarDataUrl(uid?: string | null): void {
+  try {
+    window.localStorage.removeItem(customAvatarStorageKey(uid));
+    window.localStorage.setItem(avatarSourceStorageKey(uid), 'catalog');
+    window.dispatchEvent(new Event(CUSTOM_AVATAR_EVENT));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function getAvatarDataUri(avatarId?: string | null): string {
   const resolvedId = isValidAvatarId(avatarId) ? avatarId : DEFAULT_AVATAR_ID;
   const cached = DATA_URI_CACHE.get(resolvedId);
@@ -168,7 +249,11 @@ export function getAvatarDataUri(avatarId?: string | null): string {
   return uri;
 }
 
+const AVATAR_COOKIE = 'fw_avatar';
+
 export function loadStoredAvatarId(): string {
+  const fromCookie = getCookie(AVATAR_COOKIE);
+  if (isValidAvatarId(fromCookie)) return fromCookie;
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (isValidAvatarId(raw)) return raw;
@@ -180,6 +265,7 @@ export function loadStoredAvatarId(): string {
 
 export function storeAvatarId(avatarId: string): void {
   if (!isValidAvatarId(avatarId)) return;
+  setCookie(AVATAR_COOKIE, avatarId);
   try {
     window.localStorage.setItem(STORAGE_KEY, avatarId);
   } catch {

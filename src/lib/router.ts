@@ -7,6 +7,7 @@ export type Route = {
 
 const SCREEN_BY_PATH: Record<string, string> = {
   '/': 'landing',
+  '/username': 'username',
   '/menu': 'menu',
   '/matchmaking': 'matchmaking',
   '/lobby': 'lobby',

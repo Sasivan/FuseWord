@@ -29,7 +29,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error('[Fuseword ErrorBoundary]', error, info.componentStack);
+    console.error('[Roche ErrorBoundary]', error, info.componentStack);
   }
 
   handleReset = () => {

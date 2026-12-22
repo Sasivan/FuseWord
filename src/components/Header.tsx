@@ -1,12 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Bell,
   BookOpen,
   Check,
   CheckCheck,
+  CheckCircle2,
   History,
-  Menu,
+  Info,
+  LogIn,
+  LogOut,
+  Moon,
   Settings,
+  Sun,
   User,
   UserPlus,
   X,
@@ -14,7 +20,9 @@ import {
 import { getAvatarDataUri } from '../lib/avatars.js';
 import {
   formatNotificationAge,
+  subscribeNotificationToasts,
   type AppNotificationItem,
+  type NotificationSender,
 } from '../lib/notifications.js';
 import type { FriendRequestItem, LobbyInviteItem } from '../lib/social.js';
 
@@ -28,10 +36,19 @@ type HeaderProps = {
   profileOpen?: boolean;
   nickname: string;
   avatarId?: string;
-  onOpenIdentity: () => void;
+  avatarUrl?: string | null;
+  onOpenIdentity?: () => void;
   onHome: () => void;
   round?: number | null;
+  roundCenterX?: number | null;
+  isHomepage?: boolean;
+  isSignedIn?: boolean;
+  userEmail?: string | null;
+  onSignIn?: () => void;
+  onSignOut?: () => Promise<void> | void;
   inActiveMatch?: boolean;
+  lightMode?: boolean;
+  onToggleTheme?: () => void;
   notifications?: AppNotificationItem[];
   unreadNotificationCount?: number;
   onMarkNotificationRead?: (id: string) => void;
@@ -40,6 +57,7 @@ type HeaderProps = {
   onDeclineLobbyInvite?: (invite: LobbyInviteItem) => Promise<void> | void;
   onAcceptFriendRequest?: (request: FriendRequestItem) => Promise<void> | void;
   onDeclineFriendRequest?: (request: FriendRequestItem) => Promise<void> | void;
+  onOpenAdminFeedback?: () => void;
   previewNotifOpen?: boolean;
 };
 
@@ -53,10 +71,18 @@ export function Header({
   profileOpen = false,
   nickname,
   avatarId,
-  onOpenIdentity,
+  avatarUrl = null,
   onHome,
   round = null,
+  roundCenterX = null,
+  isHomepage = false,
+  isSignedIn = false,
+  userEmail = null,
+  onSignIn,
+  onSignOut,
   inActiveMatch = false,
+  lightMode = false,
+  onToggleTheme,
   notifications = [],
   unreadNotificationCount = 0,
   onMarkNotificationRead,
@@ -65,13 +91,37 @@ export function Header({
   onDeclineLobbyInvite,
   onAcceptFriendRequest,
   onDeclineFriendRequest,
+  onOpenAdminFeedback,
   previewNotifOpen = false,
 }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(previewNotifOpen);
+  const [notifFilter, setNotifFilter] = useState<'all' | NotificationSender>('all');
+  const [activeToast, setActiveToast] = useState<Omit<AppNotificationItem, 'unread'> | null>(null);
   const [busyNotifId, setBusyNotifId] = useState<string | null>(null);
+  const [avatarImgFailedUrl, setAvatarImgFailedUrl] = useState<string | null>(null);
   const menuWrapRef = useRef<HTMLDivElement>(null);
   const notifWrapRef = useRef<HTMLDivElement>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const unsubscribe = subscribeNotificationToasts((item) => {
+      setActiveToast(item);
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      toastTimerRef.current = window.setTimeout(() => {
+        setActiveToast(null);
+        toastTimerRef.current = null;
+      }, 4500);
+    });
+    return () => {
+      unsubscribe();
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!menuOpen && !notifOpen) return;
@@ -118,6 +168,150 @@ export function Header({
   }
 
   const displayName = nickname.trim() || 'Player';
+  const fallbackAvatarSrc = getAvatarDataUri(avatarId);
+  const useRemotePhoto = Boolean(avatarUrl && avatarImgFailedUrl !== avatarUrl);
+  const avatarSrc = useRemotePhoto ? avatarUrl! : fallbackAvatarSrc;
+
+  function renderAvatarMenu() {
+    return (
+      <div className="fw-header-menu-wrap" ref={menuWrapRef}>
+        <button
+          type="button"
+          className={
+            menuOpen
+              ? 'fw-header__avatar-circle-btn fw-header__avatar-circle-btn--active'
+              : 'fw-header__avatar-circle-btn'
+          }
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          aria-label={`Open account menu (${displayName})`}
+          title={displayName}
+          onClick={() => {
+            setNotifOpen(false);
+            setMenuOpen((prev) => !prev);
+          }}
+        >
+          <img
+            src={avatarSrc}
+            alt=""
+            referrerPolicy="no-referrer"
+            onError={() => {
+              if (avatarUrl) setAvatarImgFailedUrl(avatarUrl);
+            }}
+            className="fw-header__avatar-circle-img"
+          />
+        </button>
+
+        {menuOpen ? (
+          <div className="fw-header-menu" role="menu" aria-label="Account menu">
+            <div className="fw-header-menu__profile">
+              <img
+                src={avatarSrc}
+                alt=""
+                referrerPolicy="no-referrer"
+                onError={() => {
+                  if (avatarUrl) setAvatarImgFailedUrl(avatarUrl);
+                }}
+                className="fw-header-menu__profile-avatar"
+              />
+              <div className="fw-header-menu__profile-meta">
+                <span className="fw-header-menu__profile-name">{displayName}</span>
+                <span className="fw-header-menu__profile-sub">
+                  {isSignedIn ? userEmail || 'Signed in' : 'Guest player'}
+                </span>
+              </div>
+            </div>
+
+            <div className="fw-header-menu__sep" role="separator" />
+
+            <button
+              type="button"
+              role="menuitem"
+              className={
+                profileOpen
+                  ? 'fw-header-menu__item fw-header-menu__item--active'
+                  : 'fw-header-menu__item'
+              }
+              onClick={() => runAndClose(onOpenProfile)}
+            >
+              <span className="fw-header-menu__left">
+                {isSignedIn ? (
+                  <User size={15} aria-hidden="true" />
+                ) : (
+                  <LogIn size={15} aria-hidden="true" />
+                )}
+                <span>{isSignedIn ? 'Profile' : 'Sign in / Profile'}</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              className={
+                historyOpen
+                  ? 'fw-header-menu__item fw-header-menu__item--active'
+                  : 'fw-header-menu__item'
+              }
+              onClick={() => runAndClose(onOpenHistory)}
+            >
+              <span className="fw-header-menu__left">
+                <History size={15} aria-hidden="true" />
+                <span>History</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              className={
+                guideOpen
+                  ? 'fw-header-menu__item fw-header-menu__item--active'
+                  : 'fw-header-menu__item'
+              }
+              onClick={() => runAndClose(onOpenGuide)}
+            >
+              <span className="fw-header-menu__left">
+                <BookOpen size={15} aria-hidden="true" />
+                <span>Guide</span>
+              </span>
+            </button>
+
+            <div className="fw-header-menu__sep" role="separator" />
+
+            <button
+              type="button"
+              role="menuitem"
+              className="fw-header-menu__item"
+              onClick={() => runAndClose(onOpenSettings)}
+            >
+              <span className="fw-header-menu__left">
+                <Settings size={15} aria-hidden="true" />
+                <span>Settings</span>
+              </span>
+            </button>
+
+            {isSignedIn && onSignOut ? (
+              <button
+                type="button"
+                role="menuitem"
+                className="fw-header-menu__item fw-header-menu__item--danger"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setNotifOpen(false);
+                  void onSignOut();
+                }}
+              >
+                <span className="fw-header-menu__left">
+                  <LogOut size={15} aria-hidden="true" />
+                  <span>Sign out</span>
+                </span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     <header className="fw-header">
@@ -133,63 +327,82 @@ export function Header({
             }}
             aria-label={
               inActiveMatch
-                ? 'Fuseword — quit active match to leave'
-                : 'Fuseword — go to the home screen'
+                ? 'Roche — quit active match to leave'
+                : 'Roche — go to the home screen'
             }
           >
-            <svg
-              width="24"
-              height="24"
-              viewBox="0 0 32 32"
-              aria-hidden="true"
-              focusable="false"
-            >
-              <circle
-                cx="14"
-                cy="18"
-                r="8"
-                fill="currentColor"
-                opacity="0.16"
-                stroke="currentColor"
-                strokeWidth="2"
+            <span className="fw-header__logo-mark" aria-hidden="true">
+              <img
+                src="/fuseword-logo.png"
+                alt=""
+                className="fw-header__logo-img fw-logo-asset--dark"
               />
-              <path
-                d="M18.5 11.5 C20.5 9 22 8.5 24.5 7"
-                fill="none"
-                stroke="var(--fw-spark)"
-                strokeWidth="2"
-                strokeLinecap="round"
+              <img
+                src="/assets/aistudio/image_bf453f42.png"
+                alt=""
+                className="fw-header__logo-img fw-header__logo-img--light fw-logo-asset--light"
               />
-              <polygon
-                points="25,3.5 26,6 28.5,7 26,8 25,10.5 24,8 21.5,7 24,6"
-                fill="var(--fw-accent)"
-              />
-            </svg>
-            <span className="fw-header__word">Fuseword</span>
+            </span>
+            <span className="fw-header__word">Roche</span>
           </button>
         </div>
 
         {round !== null ? (
-          <div className="fw-header__round" aria-label={`Round ${round}`}>
-            Round {round}
-          </div>
+          <>
+            <div className="fw-header__spacer" aria-hidden="true" />
+            <div
+              className={
+                roundCenterX !== null
+                  ? 'fw-header__round fw-header__round--arena'
+                  : 'fw-header__round'
+              }
+              style={roundCenterX !== null ? { left: `${roundCenterX}px` } : undefined}
+              aria-label={`Round ${round}`}
+            >
+              Round {round}
+            </div>
+          </>
         ) : (
           <div className="fw-header__spacer" aria-hidden="true" />
         )}
 
-        {inActiveMatch ? (
+        {isHomepage ? (
           <div className="fw-header__actions">
-            <div
-              className="fw-header__identity-locked"
-              aria-label={`Playing as ${displayName}`}
-              title={displayName}
-            >
-              <img
-                src={getAvatarDataUri(avatarId)}
-                alt=""
-                className="fw-header__avatar-thumb"
-              />
-            </div>
+            {onToggleTheme ? (
+              <>
+                <button
+                  type="button"
+                  className="fw-icon-btn"
+                  aria-pressed={lightMode}
+                  aria-label={lightMode ? 'Switch to dark theme' : 'Switch to light theme'}
+                  title={lightMode ? 'Dark theme' : 'Light theme'}
+                  onClick={onToggleTheme}
+                >
+                  {lightMode ? (
+                    <Moon size={16} aria-hidden="true" />
+                  ) : (
+                    <Sun size={16} aria-hidden="true" />
+                  )}
+                </button>
+                <span className="fw-header__sep" aria-hidden="true" />
+              </>
+            ) : null}
+            {isSignedIn ? (
+              renderAvatarMenu()
+            ) : (
+              <button
+                type="button"
+                className="fw-header__signin-btn"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setNotifOpen(false);
+                  (onSignIn ?? onOpenProfile)();
+                }}
+              >
+                <LogIn size={15} aria-hidden="true" />
+                <span>Sign in</span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="fw-header__actions">
@@ -211,6 +424,7 @@ export function Header({
                 title="Notifications"
                 onClick={() => {
                   setMenuOpen(false);
+                  setActiveToast(null);
                   setNotifOpen((prev) => !prev);
                 }}
               >
@@ -224,6 +438,39 @@ export function Header({
                   </span>
                 ) : null}
               </button>
+
+              {activeToast && !notifOpen ? (
+                <div
+                  className={`fw-notif-toast fw-notif-toast--${activeToast.tone}`}
+                  role={activeToast.tone === 'error' ? 'alert' : 'status'}
+                >
+                  <button
+                    type="button"
+                    className="fw-notif-toast__body"
+                    onClick={() => {
+                      setActiveToast(null);
+                      setNotifFilter(activeToast.sender);
+                      setNotifOpen(true);
+                    }}
+                  >
+                    <span className="fw-notif-sender-tag fw-mono">
+                      {activeToast.sender === 'friends' ? 'Friends' : 'System'}
+                    </span>
+                    <span className="fw-notif-toast__title">{activeToast.title}</span>
+                    {activeToast.detail && activeToast.detail !== activeToast.title ? (
+                      <span className="fw-notif-toast__detail">{activeToast.detail}</span>
+                    ) : null}
+                  </button>
+                  <button
+                    type="button"
+                    className="fw-notif-close"
+                    onClick={() => setActiveToast(null)}
+                    aria-label="Dismiss notification"
+                  >
+                    <X size={13} aria-hidden="true" />
+                  </button>
+                </div>
+              ) : null}
 
               {notifOpen ? (
                 <div
@@ -247,49 +494,117 @@ export function Header({
                     </button>
                   </div>
 
-                  {notifications.length === 0 ? (
-                    <div className="fw-notif-empty">
-                      <p className="fw-small">No notifications right now.</p>
-                    </div>
-                  ) : (
-                    <ul className="fw-notif-list">
-                      {notifications.map((item) => {
-                        const isBusy = busyNotifId === item.id;
-                        return (
-                          <li
-                            key={item.id}
-                            className={
-                              item.unread
-                                ? 'fw-notif-row fw-notif-row--unread'
-                                : 'fw-notif-row'
-                            }
-                          >
-                            <div className="fw-notif-row__top">
-                              <div className="fw-notif-row__lead">
-                                {item.avatarId ? (
-                                  <img
-                                    src={getAvatarDataUri(item.avatarId)}
-                                    alt=""
-                                    className="fw-notif-row__avatar"
-                                  />
-                                ) : (
-                                  <span className="fw-notif-row__icon" aria-hidden="true">
-                                    {item.kind === 'friend-request' ? (
-                                      <UserPlus size={14} />
-                                    ) : (
-                                      <Bell size={14} />
-                                    )}
-                                  </span>
-                                )}
-                                <div className="fw-notif-row__copy">
-                                  <span className="fw-notif-row__title">{item.title}</span>
-                                  <span className="fw-notif-row__detail">{item.detail}</span>
+                  <div className="fw-notif-tabs" role="tablist" aria-label="Filter notifications by sender">
+                    {(
+                      [
+                        { id: 'all', label: 'All' },
+                        { id: 'system', label: 'System' },
+                        { id: 'friends', label: 'Friends' },
+                      ] as const
+                    ).map((tab) => {
+                      const count =
+                        tab.id === 'all'
+                          ? notifications.filter((n) => n.unread).length
+                          : notifications.filter((n) => n.sender === tab.id && n.unread).length;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={notifFilter === tab.id}
+                          className={
+                            notifFilter === tab.id
+                              ? 'fw-notif-tab fw-notif-tab--active'
+                              : 'fw-notif-tab'
+                          }
+                          onClick={() => setNotifFilter(tab.id)}
+                        >
+                          <span>{tab.label}</span>
+                          {count > 0 ? <span className="fw-notif-tab__count fw-mono">{count}</span> : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {(() => {
+                    const filteredNotifications =
+                      notifFilter === 'all'
+                        ? notifications
+                        : notifications.filter((item) => item.sender === notifFilter);
+                    if (filteredNotifications.length === 0) {
+                      return (
+                        <div className="fw-notif-empty">
+                          <p className="fw-small">
+                            {notifFilter === 'all'
+                              ? 'No notifications right now.'
+                              : `No ${notifFilter} notifications right now.`}
+                          </p>
+                        </div>
+                      );
+                    }
+                    return (
+                      <ul className="fw-notif-list">
+                        {filteredNotifications.map((item) => {
+                          const isBusy = busyNotifId === item.id;
+                          const rowClasses = [
+                            'fw-notif-row',
+                            item.unread ? 'fw-notif-row--unread' : '',
+                            item.tone === 'error'
+                              ? 'fw-notif-row--error'
+                              : item.tone === 'success'
+                                ? 'fw-notif-row--success'
+                                : item.tone === 'warning'
+                                  ? 'fw-notif-row--warning'
+                                  : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' ');
+                          return (
+                            <li key={item.id} className={rowClasses}>
+                              <div className="fw-notif-row__top">
+                                <div className="fw-notif-row__lead">
+                                  {item.avatarId ? (
+                                    <img
+                                      src={getAvatarDataUri(item.avatarId)}
+                                      alt=""
+                                      className="fw-notif-row__avatar"
+                                    />
+                                  ) : (
+                                    <span
+                                      className={`fw-notif-row__icon fw-notif-row__icon--${item.tone}`}
+                                      aria-hidden="true"
+                                    >
+                                      {item.kind === 'friend-request' ? (
+                                        <UserPlus size={14} />
+                                      ) : item.tone === 'error' ? (
+                                        <AlertCircle size={14} />
+                                      ) : item.tone === 'success' ? (
+                                        <CheckCircle2 size={14} />
+                                      ) : item.tone === 'warning' ? (
+                                        <Bell size={14} />
+                                      ) : (
+                                        <Info size={14} />
+                                      )}
+                                    </span>
+                                  )}
+                                  <div className="fw-notif-row__copy">
+                                    <span className="fw-notif-sender-tag fw-mono">
+                                      {item.sender === 'friends'
+                                        ? item.senderLabel !== 'Friends'
+                                          ? `Friends · ${item.senderLabel}`
+                                          : 'Friends'
+                                        : item.senderLabel || 'System'}
+                                    </span>
+                                    <span className="fw-notif-row__title">{item.title}</span>
+                                    {item.detail && item.detail !== item.title ? (
+                                      <span className="fw-notif-row__detail">{item.detail}</span>
+                                    ) : null}
+                                  </div>
                                 </div>
+                                <span className="fw-notif-row__age fw-mono">
+                                  {formatNotificationAge(item.createdAtMs)}
+                                </span>
                               </div>
-                              <span className="fw-notif-row__age fw-mono">
-                                {formatNotificationAge(item.createdAtMs)}
-                              </span>
-                            </div>
 
                             <div className="fw-notif-row__actions">
                               {item.invite && onAcceptLobbyInvite ? (
@@ -358,6 +673,18 @@ export function Header({
                                   Open Profile
                                 </button>
                               ) : null}
+                              {item.kind === 'admin-feedback' && onOpenAdminFeedback ? (
+                                <button
+                                  type="button"
+                                  className="fw-btn fw-btn--primary fw-btn--sm"
+                                  onClick={() => {
+                                    onMarkNotificationRead?.(item.id);
+                                    runAndClose(onOpenAdminFeedback);
+                                  }}
+                                >
+                                  Open Inbox
+                                </button>
+                              ) : null}
 
                               {item.unread && onMarkNotificationRead ? (
                                 <button
@@ -373,11 +700,12 @@ export function Header({
                                 <span className="fw-notif-read-tag">Read</span>
                               )}
                             </div>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    );
+                  })()}
 
                   {notifications.length > 0 && onMarkAllNotificationsRead ? (
                     <div className="fw-notif-popover__foot">
@@ -396,113 +724,71 @@ export function Header({
               ) : null}
             </div>
 
-            <div className="fw-header-menu-wrap" ref={menuWrapRef}>
+            {onToggleTheme ? (
               <button
                 type="button"
-                className={
-                  menuOpen
-                    ? 'fw-icon-btn fw-icon-btn--active fw-header-menu-trigger'
-                    : 'fw-icon-btn fw-header-menu-trigger'
-                }
-                aria-haspopup="menu"
-                aria-expanded={menuOpen}
-                aria-label="Open navigation menu"
-                title="Menu"
-                onClick={() => {
-                  setNotifOpen(false);
-                  setMenuOpen((prev) => !prev);
-                }}
+                className="fw-icon-btn"
+                aria-pressed={lightMode}
+                aria-label={lightMode ? 'Switch to dark theme' : 'Switch to light theme'}
+                title={lightMode ? 'Dark theme' : 'Light theme'}
+                onClick={onToggleTheme}
               >
-                <Menu size={16} aria-hidden="true" />
+                {lightMode ? (
+                  <Moon size={16} aria-hidden="true" />
+                ) : (
+                  <Sun size={16} aria-hidden="true" />
+                )}
               </button>
-
-              {menuOpen ? (
-                <div className="fw-header-menu" role="menu" aria-label="Application menu">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className={
-                      profileOpen
-                        ? 'fw-header-menu__item fw-header-menu__item--active'
-                        : 'fw-header-menu__item'
-                    }
-                    onClick={() => runAndClose(onOpenProfile)}
-                  >
-                    <span className="fw-header-menu__left">
-                      <User size={15} aria-hidden="true" />
-                      <span>Profile</span>
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className={
-                      historyOpen
-                        ? 'fw-header-menu__item fw-header-menu__item--active'
-                        : 'fw-header-menu__item'
-                    }
-                    onClick={() => runAndClose(onOpenHistory)}
-                  >
-                    <span className="fw-header-menu__left">
-                      <History size={15} aria-hidden="true" />
-                      <span>History</span>
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className={
-                      guideOpen
-                        ? 'fw-header-menu__item fw-header-menu__item--active'
-                        : 'fw-header-menu__item'
-                    }
-                    onClick={() => runAndClose(onOpenGuide)}
-                  >
-                    <span className="fw-header-menu__left">
-                      <BookOpen size={15} aria-hidden="true" />
-                      <span>Guide</span>
-                    </span>
-                  </button>
-
-                  <div className="fw-header-menu__sep" role="separator" />
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="fw-header-menu__item"
-                    onClick={() => runAndClose(onOpenSettings)}
-                  >
-                    <span className="fw-header-menu__left">
-                      <Settings size={15} aria-hidden="true" />
-                      <span>Settings</span>
-                    </span>
-                  </button>
-                </div>
-              ) : null}
-            </div>
-
-            <span className="fw-header__sep" aria-hidden="true" />
+            ) : null}
 
             <button
               type="button"
-              className="fw-header__identity-btn"
+              className="fw-icon-btn"
               onClick={() => {
                 setMenuOpen(false);
                 setNotifOpen(false);
-                onOpenIdentity();
+                onOpenSettings();
               }}
-              aria-label={`Edit identity (${displayName})`}
-              title="Edit username & avatar"
+              aria-label="Open theme and settings"
+              title="Settings"
             >
-              <img
-                src={getAvatarDataUri(avatarId)}
-                alt=""
-                className="fw-header__avatar-thumb"
-              />
-              <span className="fw-header__identity-name">{displayName}</span>
+              <Settings size={16} aria-hidden="true" />
             </button>
+
+            <span className="fw-header__sep" aria-hidden="true" />
+
+            {inActiveMatch ? (
+              <div
+                className="fw-header__avatar-locked"
+                aria-label={`Playing as ${displayName}`}
+                title={displayName}
+              >
+                <img
+                  src={avatarSrc}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  onError={() => {
+                    if (avatarUrl) setAvatarImgFailedUrl(avatarUrl);
+                  }}
+                  className="fw-header__avatar-circle-img"
+                />
+              </div>
+            ) : isSignedIn ? (
+              renderAvatarMenu()
+            ) : (
+              <button
+                type="button"
+                className="fw-header__signin-btn"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setNotifOpen(false);
+                  (onSignIn ?? onOpenProfile)();
+                }}
+              >
+                <LogIn size={15} aria-hidden="true" />
+                <span>Sign in</span>
+              </button>
+            )}
           </div>
         )}
       </div>

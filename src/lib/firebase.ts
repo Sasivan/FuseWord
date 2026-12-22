@@ -26,6 +26,7 @@ import {
   getDocs,
   getFirestore,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -738,3 +739,28 @@ export async function deleteFeedbackAdmin(feedbackId: string): Promise<void> {
   }
 }
 
+export function subscribeAdminFeedback(
+  onItems: (items: FeedbackDoc[]) => void,
+  onError?: (error: unknown) => void,
+): () => void {
+  const user = auth.currentUser;
+  if (!isAdminUser(user)) {
+    onItems([]);
+    return () => {};
+  }
+  const q = query(collection(db, 'feedback'), orderBy('createdAt', 'desc'), limit(25));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onItems(snap.docs.map((d) => toFeedbackDoc(d.id, d.data() as Record<string, unknown>)));
+    },
+    (error) => {
+      if (onError) onError(error);
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'feedback');
+      } catch {
+        // Error already logged with structured context via handleFirestoreError
+      }
+    },
+  );
+}

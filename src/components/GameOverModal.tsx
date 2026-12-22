@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -6,10 +6,21 @@ import {
   LayoutGrid,
   LogOut,
   SlidersHorizontal,
+  TrendingDown,
+  TrendingUp,
   Trophy,
 } from 'lucide-react';
 import type { ClientSnapshot, RoomSettings } from '@fuseword/protocol';
-import { getAvatarDataUri } from '../lib/avatars.js';
+import type { UserGameHistoryEntry } from '../lib/cookies.js';
+import {
+  computeLeagueFromHistory,
+  computeMatchRRDelta,
+  getTierForRating,
+  type LeagueTierDef,
+} from '../lib/league.js';
+import { PlayerAvatar } from './PlayerAvatar.js';
+import { RankIcon } from './RankIcon.js';
+import { LiquidPlayButton } from './LiquidPlayButton.js';
 import { MatchRulesEditor } from './MatchRulesEditor.js';
 import type { ProfileModalTarget } from './PlayerProfileModal.js';
 
@@ -22,7 +33,259 @@ type GameOverModalProps = {
   onReturnToLobby: () => void;
   onLeaveRoom: () => void;
   onInspectPlayer?: (target: ProfileModalTarget) => void;
+  isSignedIn?: boolean;
+  uid?: string | null;
+  onRequestSignIn?: () => void;
+  matchHistory?: UserGameHistoryEntry[];
 };
+
+type LiveRankTransition = {
+  key: string;
+  placement: number;
+  totalPlayers: number;
+  wasUnranked: boolean;
+  beforeRating: number;
+  afterRating: number;
+  deltaRR: number;
+  beforeTier: LeagueTierDef;
+  afterTier: LeagueTierDef;
+  beforePct: number;
+  afterPct: number;
+  afterRawPoints: number;
+  afterRawSpan: number;
+  afterNextTier: LeagueTierDef | null;
+  promoted: boolean;
+  demoted: boolean;
+};
+
+function easeOutCubic(t: number): number {
+  return 1 - Math.pow(1 - t, 3);
+}
+
+function LiveRankBar({ transition }: { transition: LiveRankTransition }) {
+  const [animProgress, setAnimProgress] = useState(0);
+  const [phase, setPhase] = useState<'before' | 'anim' | 'after'>('before');
+
+  useEffect(() => {
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) {
+      const doneTimer = window.setTimeout(() => {
+        setAnimProgress(1);
+        setPhase('after');
+      }, 0);
+      return () => window.clearTimeout(doneTimer);
+    }
+
+    let rafId = 0;
+    const startDelay = window.setTimeout(() => {
+      setPhase('anim');
+      const startedAt = performance.now();
+      const duration = transition.promoted ? 1450 : 1200;
+      const tick = (now: number) => {
+        const raw = Math.min(1, Math.max(0, (now - startedAt) / duration));
+        setAnimProgress(raw);
+        if (raw < 1) {
+          rafId = window.requestAnimationFrame(tick);
+        } else {
+          setPhase('after');
+        }
+      };
+      rafId = window.requestAnimationFrame(tick);
+    }, 240);
+
+    return () => {
+      window.clearTimeout(startDelay);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [transition.key, transition.promoted]);
+
+  const eased = easeOutCubic(animProgress);
+  const currentRating = Math.round(
+    transition.beforeRating + (transition.afterRating - transition.beforeRating) * eased,
+  );
+  const currentDelta = Math.round(transition.deltaRR * eased);
+  const isGain = transition.deltaRR > 0;
+  const isLoss = transition.deltaRR < 0;
+
+  let displayTier = transition.afterTier;
+  let barBasePct = transition.afterPct;
+  let gainWidthPct = 0;
+  let lossLeftPct = 0;
+  let lossWidthPct = 0;
+
+  if (transition.promoted) {
+    if (animProgress < 0.48) {
+      displayTier = transition.wasUnranked ? transition.afterTier : transition.beforeTier;
+      const localT = easeOutCubic(animProgress / 0.48);
+      barBasePct = transition.beforePct;
+      gainWidthPct = (100 - transition.beforePct) * localT;
+    } else {
+      displayTier = transition.afterTier;
+      const localT = easeOutCubic((animProgress - 0.48) / 0.52);
+      barBasePct = 0;
+      gainWidthPct = transition.afterPct * localT;
+    }
+  } else if (transition.demoted) {
+    if (animProgress < 0.4) {
+      displayTier = transition.beforeTier;
+      const localT = easeOutCubic(animProgress / 0.4);
+      barBasePct = transition.beforePct * (1 - localT);
+      lossLeftPct = barBasePct;
+      lossWidthPct = transition.beforePct - barBasePct;
+    } else {
+      displayTier = transition.afterTier;
+      const localT = easeOutCubic((animProgress - 0.4) / 0.6);
+      barBasePct = 100 - (100 - transition.afterPct) * localT;
+      lossLeftPct = barBasePct;
+      lossWidthPct = 100 - barBasePct;
+    }
+  } else if (isGain) {
+    displayTier = transition.afterTier;
+    barBasePct = transition.beforePct;
+    gainWidthPct = (transition.afterPct - transition.beforePct) * eased;
+  } else if (isLoss) {
+    displayTier = transition.afterTier;
+    barBasePct = transition.beforePct - (transition.beforePct - transition.afterPct) * eased;
+    lossLeftPct = barBasePct;
+    lossWidthPct = transition.beforePct - barBasePct;
+  } else {
+    displayTier = transition.afterTier;
+    barBasePct = transition.afterPct;
+  }
+
+  const headPct = Math.max(
+    0,
+    Math.min(100, isLoss ? barBasePct : barBasePct + gainWidthPct),
+  );
+  const deltaText =
+    currentDelta > 0
+      ? `+${currentDelta} RR`
+      : currentDelta < 0
+        ? `${currentDelta} RR`
+        : '0 RR';
+
+  const nextLabel = transition.afterNextTier
+    ? `${transition.afterRawPoints.toLocaleString('en-US')} / ${transition.afterRawSpan.toLocaleString('en-US')} pts · Next: ${transition.afterNextTier.label}`
+    : `${transition.afterRating.toLocaleString('en-US')} RR · Top Tier`;
+
+  return (
+    <section
+      className={[
+        'fw-go-rank',
+        transition.promoted && phase === 'after' ? 'fw-go-rank--promoted' : '',
+        transition.demoted && phase === 'after' ? 'fw-go-rank--demoted' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      style={{ '--go-rank-color': displayTier.color } as React.CSSProperties}
+      aria-label="Live competitive rank update"
+    >
+      <div className="fw-go-rank__top">
+        <div className="fw-go-rank__identity">
+          <div
+            className={
+              transition.promoted && animProgress >= 0.48
+                ? 'fw-go-rank__crest fw-go-rank__crest--pop'
+                : 'fw-go-rank__crest'
+            }
+          >
+            <RankIcon tier={displayTier.id} size={46} glow />
+          </div>
+          <div className="fw-go-rank__meta">
+            <div className="fw-go-rank__kicker-row">
+              <span className="fw-go-rank__placement fw-mono">
+                #{transition.placement}/{transition.totalPlayers}
+              </span>
+              {transition.promoted && animProgress >= 0.48 ? (
+                <span className="fw-go-rank__badge fw-go-rank__badge--up">
+                  {transition.wasUnranked ? 'RANKED' : 'TIER UP'}
+                </span>
+              ) : transition.demoted && animProgress >= 0.4 ? (
+                <span className="fw-go-rank__badge fw-go-rank__badge--down">
+                  TIER DOWN
+                </span>
+              ) : null}
+            </div>
+            <div className="fw-go-rank__tier-row">
+              <span className="fw-go-rank__tier" style={{ color: displayTier.color }}>
+                {displayTier.label}
+              </span>
+              <span className="fw-go-rank__rating fw-mono">
+                {currentRating.toLocaleString('en-US')} RR
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div
+          className={[
+            'fw-go-rank__delta fw-mono',
+            isGain
+              ? 'fw-go-rank__delta--up'
+              : isLoss
+                ? 'fw-go-rank__delta--down'
+                : 'fw-go-rank__delta--flat',
+          ].join(' ')}
+          aria-live="polite"
+        >
+          {isGain ? (
+            <TrendingUp size={15} aria-hidden="true" />
+          ) : isLoss ? (
+            <TrendingDown size={15} aria-hidden="true" />
+          ) : null}
+          <span>{deltaText}</span>
+        </div>
+      </div>
+
+      <div
+        className="fw-go-rank__bar-wrap"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(headPct)}
+        aria-label={`${displayTier.label} progress`}
+      >
+        <div className="fw-go-rank__bar">
+          {barBasePct > 0 ? (
+            <div
+              className="fw-go-rank__fill"
+              style={{ width: `${Math.max(0, Math.min(100, barBasePct))}%` }}
+            />
+          ) : null}
+          {gainWidthPct > 0.1 ? (
+            <div
+              className="fw-go-rank__gain"
+              style={{
+                left: `${Math.max(0, Math.min(100, barBasePct))}%`,
+                width: `${Math.max(0, Math.min(100 - barBasePct, gainWidthPct))}%`,
+              }}
+            />
+          ) : null}
+          {lossWidthPct > 0.1 ? (
+            <div
+              className="fw-go-rank__loss"
+              style={{
+                left: `${Math.max(0, Math.min(100, lossLeftPct))}%`,
+                width: `${Math.max(0, Math.min(100 - lossLeftPct, lossWidthPct))}%`,
+              }}
+            />
+          ) : null}
+          <span
+            className="fw-go-rank__spark"
+            style={{ left: `${headPct}%` }}
+            aria-hidden="true"
+          />
+        </div>
+        <div className="fw-go-rank__caption fw-mono">
+          <span>{nextLabel}</span>
+          <span>{Math.round(headPct)}%</span>
+        </div>
+      </div>
+    </section>
+  );
+}
 
 export function GameOverModal({
   snapshot,
@@ -33,6 +296,10 @@ export function GameOverModal({
   onReturnToLobby,
   onLeaveRoom,
   onInspectPlayer,
+  isSignedIn = false,
+  uid = null,
+  onRequestSignIn,
+  matchHistory = [],
 }: GameOverModalProps) {
   const [view, setView] = useState<'results' | 'settings'>('results');
   const clickTimerRef = useRef<number | null>(null);
@@ -49,13 +316,17 @@ export function GameOverModal({
   const me = players.find((p) => p.id === myPlayerId) ?? null;
   const isHost = me?.isHost ?? false;
 
-  const ordered = [...players].sort((a, b) => {
-    const aAlive = a.lives > 0 ? 1 : 0;
-    const bAlive = b.lives > 0 ? 1 : 0;
-    if (aAlive !== bAlive) return bAlive - aAlive;
-    if (b.score !== a.score) return b.score - a.score;
-    return b.lives - a.lives;
-  });
+  const ordered = useMemo(
+    () =>
+      [...players].sort((a, b) => {
+        const aAlive = a.lives > 0 ? 1 : 0;
+        const bAlive = b.lives > 0 ? 1 : 0;
+        if (aAlive !== bAlive) return bAlive - aAlive;
+        if (b.score !== a.score) return b.score - a.score;
+        return b.lives - a.lives;
+      }),
+    [players],
+  );
 
   const standing = players.filter((p) => p.lives > 0);
   const winner = standing.length === 1 ? standing[0] : ordered[0] ?? null;
@@ -76,6 +347,80 @@ export function GameOverModal({
     isArming && countdownDuration !== null
       ? `${countdownDuration}:${snapshot.round}:${readyCount}`
       : null;
+
+  const matchKey = `${snapshot.roomCode}:${snapshot.round}`;
+
+  const [liveRank] = useState<LiveRankTransition | null>(() => {
+    if (!me) return null;
+
+    const placement = Math.max(1, ordered.findIndex((p) => p.id === me.id) + 1);
+    const botCount = players.filter((p) => p.isBot).length;
+    const nowMs = Date.now();
+    const recentIndex = matchHistory.findIndex(
+      (item) =>
+        item.roomCode === snapshot.roomCode &&
+        !item.inProgress &&
+        Math.abs(nowMs - item.playedAt) < 180_000,
+    );
+
+    let beforeRating = 0;
+    let afterRating = 0;
+    let wasUnranked = true;
+
+    if (recentIndex >= 0) {
+      const historyWithoutCurrent = matchHistory.filter((_, idx) => idx !== recentIndex);
+      const before = computeLeagueFromHistory(historyWithoutCurrent);
+      const after = computeLeagueFromHistory(matchHistory);
+      wasUnranked = !before.ranked;
+      beforeRating = before.rating;
+      afterRating = after.rating;
+    } else {
+      const before = computeLeagueFromHistory(matchHistory);
+      const provisional: UserGameHistoryEntry = {
+        id: `provisional-${matchKey}`,
+        roomCode: snapshot.roomCode,
+        roomMode: snapshot.roomMode ?? 'private',
+        playedAt: nowMs,
+        durationSec: Math.max(60, snapshot.round * 15),
+        score: me.score,
+        won: iWon,
+        rank: placement,
+        totalPlayers: players.length,
+        botCount,
+        livesLeft: me.lives,
+        rounds: snapshot.round,
+        wordsPlayed: Math.max(1, Math.round(me.score / 18)),
+        constraints: '',
+        inProgress: false,
+        standings: [],
+      };
+      const delta = computeMatchRRDelta(provisional, before.rating);
+      wasUnranked = !before.ranked;
+      beforeRating = before.rating;
+      afterRating = delta.ratingAfter;
+    }
+
+    const beforeInfo = getTierForRating(beforeRating);
+    const afterInfo = getTierForRating(afterRating);
+    return {
+      key: matchKey,
+      placement,
+      totalPlayers: players.length,
+      wasUnranked,
+      beforeRating,
+      afterRating,
+      deltaRR: afterRating - beforeRating,
+      beforeTier: beforeInfo.tier,
+      afterTier: afterInfo.tier,
+      beforePct: wasUnranked ? 0 : beforeInfo.progressPct,
+      afterPct: afterInfo.progressPct,
+      afterRawPoints: afterInfo.rawTierPoints,
+      afterRawSpan: afterInfo.rawTierSpan,
+      afterNextTier: afterInfo.nextTier,
+      promoted: wasUnranked || afterInfo.tierIndex > beforeInfo.tierIndex,
+      demoted: !wasUnranked && afterInfo.tierIndex < beforeInfo.tierIndex,
+    };
+  });
 
   function handlePlayClick() {
     if (clickTimerRef.current !== null) {
@@ -172,6 +517,9 @@ export function GameOverModal({
               playerCount={players.length}
               onUpdateSettings={onUpdateSettings}
               compact
+              isSignedIn={isSignedIn}
+              uid={uid}
+              onRequestSignIn={onRequestSignIn}
             />
             <div className="fw-gameover-bar">
               <button
@@ -198,6 +546,8 @@ export function GameOverModal({
           </div>
         ) : (
           <div className="fw-gameover-modal__body">
+            {liveRank ? <LiveRankBar transition={liveRank} /> : null}
+
             <ol className="fw-gameover-standings" aria-label="Final standings">
               {ordered.map((player, index) => {
                 const isWinner = winner?.id === player.id;
@@ -212,8 +562,9 @@ export function GameOverModal({
                   >
                     <div className="fw-gameover-row__left">
                       <span className="fw-gameover-row__rank fw-mono">#{index + 1}</span>
-                      <img
-                        src={getAvatarDataUri(player.avatarId)}
+                      <PlayerAvatar
+                        avatarId={player.avatarId}
+                        avatarUrl={player.avatarUrl}
                         alt=""
                         className="fw-gameover-row__avatar"
                       />
@@ -227,6 +578,7 @@ export function GameOverModal({
                                 onInspectPlayer({
                                   nickname: player.nickname,
                                   avatarId: player.avatarId,
+                                  avatarUrl: player.avatarUrl,
                                   isBot: player.isBot,
                                   botGradeLabel: player.botGradeLabel,
                                   botRating: player.botRating,
@@ -240,12 +592,19 @@ export function GameOverModal({
                           ) : (
                             player.nickname
                           )}
+                          {player.isBot ? (
+                            <RankIcon
+                              tier={player.botGradeLabel ?? player.botTier ?? 'bronze'}
+                              size={14}
+                              title={player.botGradeLabel ?? 'Bot'}
+                            />
+                          ) : null}
                           {player.id === myPlayerId ? ' (You)' : ''}
                           {player.isHost ? <Crown size={12} aria-label="Host" /> : null}
                         </span>
                         <span className="fw-gameover-row__meta">
                           {player.isBot
-                            ? `${player.botGradeLabel ?? 'Bot'}${player.botRating ? ` · ${player.botRating}` : player.botLevel ? ` · R${player.botLevel}` : ''} · `
+                            ? `${player.botGradeLabel ?? 'Bot'} · `
                             : ''}
                           {player.lives > 0
                             ? `${player.lives} ${player.lives === 1 ? 'life' : 'lives'}`
@@ -274,65 +633,27 @@ export function GameOverModal({
             <div className="fw-gameover-bar" role="status" aria-live="polite">
               {me ? (
                 <div className="fw-ready-inline">
-                  <div
-                    className={
-                      isArming
-                        ? 'fw-play-timer-wrap fw-play-timer-wrap--arming'
-                        : 'fw-play-timer-wrap'
+                  <LiquidPlayButton
+                    size="sm"
+                    armed={me.ready}
+                    isArming={isArming}
+                    durationMs={countdownDuration}
+                    armingKey={armingKey}
+                    label="Play"
+                    ariaPressed={me.ready}
+                    ariaLabel={
+                      me.ready
+                        ? `Rematch armed (${readyCount} of ${totalCount} ready). Click to cancel${isHost ? ', double-click to start immediately' : ''}`
+                        : `Play rematch (${readyCount} of ${totalCount} ready). Click to arm seat${isHost ? ', double-click to start immediately' : ''}`
                     }
-                  >
-                    {isArming && countdownDuration !== null ? (
-                      <svg
-                        key={armingKey ?? 'rematch-arming'}
-                        className="fw-play-timer-svg"
-                        viewBox="0 0 132 44"
-                        preserveAspectRatio="none"
-                        aria-hidden="true"
-                      >
-                        <rect
-                          x="2"
-                          y="2"
-                          width="128"
-                          height="40"
-                          rx="8"
-                          className="fw-play-timer-track"
-                        />
-                        <rect
-                          x="2"
-                          y="2"
-                          width="128"
-                          height="40"
-                          rx="8"
-                          pathLength={100}
-                          className="fw-play-timer-fill"
-                          style={{ animationDuration: `${countdownDuration}ms` }}
-                        />
-                      </svg>
-                    ) : null}
-                    <button
-                      type="button"
-                      className={
-                        me.ready
-                          ? 'fw-play-box fw-play-box--sm fw-play-box--active'
-                          : 'fw-play-box fw-play-box--sm'
-                      }
-                      aria-pressed={me.ready}
-                      aria-label={
-                        me.ready
-                          ? `Rematch armed (${readyCount} of ${totalCount} ready). Click to cancel${isHost ? ', double-click to start immediately' : ''}`
-                          : `Play rematch (${readyCount} of ${totalCount} ready). Click to arm seat${isHost ? ', double-click to start immediately' : ''}`
-                      }
-                      title={
-                        isHost
-                          ? 'Click to ready/unready · Double-click to start rematch immediately'
-                          : 'Click to ready/unready for rematch'
-                      }
-                      onClick={handlePlayClick}
-                      onDoubleClick={handlePlayDoubleClick}
-                    >
-                      <span>Play</span>
-                    </button>
-                  </div>
+                    title={
+                      isHost
+                        ? 'Click to ready/unready · Double-click to start rematch immediately'
+                        : 'Click to ready/unready for rematch'
+                    }
+                    onClick={handlePlayClick}
+                    onDoubleClick={handlePlayDoubleClick}
+                  />
                   <span
                     className="fw-ready-ratio fw-mono"
                     aria-label={`${readyCount} of ${totalCount} ready`}

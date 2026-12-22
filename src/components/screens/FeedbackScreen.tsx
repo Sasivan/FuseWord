@@ -8,6 +8,7 @@ import {
   type FeedbackDoc,
 } from '../../lib/firebase.js';
 import { CustomSelect, type CustomSelectOption } from '../CustomSelect.js';
+import { pushNotification } from '../../lib/notifications.js';
 
 type FeedbackScreenProps = {
   user: User | null;
@@ -39,7 +40,20 @@ export function FeedbackScreen({
   const [busy, setBusy] = useState(false);
   const [loadingList, setLoadingList] = useState(false);
   const [myFeedback, setMyFeedback] = useState<FeedbackDoc[]>([]);
-  const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [notice, setNoticeRaw] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const setNotice = useCallback((next: { kind: 'ok' | 'err'; text: string } | null) => {
+    setNoticeRaw(next);
+    if (next) {
+      pushNotification({
+        sender: 'system',
+        senderLabel: 'System',
+        kind: next.kind === 'err' ? 'error' : 'message',
+        tone: next.kind === 'err' ? 'error' : 'success',
+        title: next.kind === 'err' ? 'Feedback error' : 'Feedback',
+        detail: next.text,
+      });
+    }
+  }, []);
 
   const canSubmit = Boolean(user && user.emailVerified);
 
@@ -57,7 +71,7 @@ export function FeedbackScreen({
     } finally {
       setLoadingList(false);
     }
-  }, [user]);
+  }, [user, setNotice]);
 
   useEffect(() => {
     if (!user || !user.emailVerified) return;
@@ -76,7 +90,7 @@ export function FeedbackScreen({
     return () => {
       active = false;
     };
-  }, [user]);
+  }, [user, setNotice]);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -95,7 +109,7 @@ export function FeedbackScreen({
       });
       setMessage('');
       setMyFeedback((prev) => [created, ...prev]);
-      setNotice({ kind: 'ok', text: 'Feedback sent. Thank you for helping improve Fuseword.' });
+      setNotice({ kind: 'ok', text: 'Feedback sent. Thank you for helping improve Roche.' });
     } catch (error) {
       setNotice({
         kind: 'err',

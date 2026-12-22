@@ -77,6 +77,8 @@ function readInitialTheme(): AppThemeId {
 function applyThemeAttribute(themeId: AppThemeId): void {
   if (typeof document !== 'undefined') {
     document.documentElement.dataset.theme = themeId;
+    document.documentElement.dataset.accent =
+      themeId === 'light' ? getLastDarkTheme() : themeId;
   }
 }
 
@@ -90,7 +92,6 @@ export function getTheme(): AppThemeId {
 
 export function setTheme(next: AppThemeId): void {
   currentTheme = next;
-  applyThemeAttribute(next);
   try {
     localStorage.setItem(THEME_KEY, next);
     localStorage.setItem(LEGACY_LIGHT_MODE_KEY, next === 'light' ? '1' : '0');
@@ -99,6 +100,10 @@ export function setTheme(next: AppThemeId): void {
     }
   } catch {
     // Persistence is a convenience; visual state is already applied.
+  }
+  applyThemeAttribute(next);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('fuseword:theme-change', { detail: next }));
   }
 }
 

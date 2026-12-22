@@ -10,6 +10,11 @@ import {
   Users,
 } from 'lucide-react';
 import type { ErrorCode, SessionHistoryItem } from '@fuseword/protocol';
+import type { UserGameHistoryEntry } from '../../lib/cookies.js';
+import { getAvatarDataUri } from '../../lib/avatars.js';
+import type { FriendItem, SocialState } from '../../lib/social.js';
+import type { ProfileModalTarget } from '../PlayerProfileModal.js';
+import { ShareRoomModal } from '../ShareRoomModal.js';
 
 export type MenuIntent =
   | { kind: 'quick-play' }
@@ -22,31 +27,28 @@ type MenuScreenProps = {
   connected: boolean;
   joinedRoomCodes?: string[];
   socialBadgeCount?: number;
+  isSignedIn?: boolean;
   onChoose: (intent: MenuIntent) => void;
   onBack: () => void;
   onOpenHistory: () => void;
-  onOpenProfile: () => void;
+  onOpenProfile?: () => void;
+  onSignIn?: () => void;
   lastError?: ErrorCode | null;
   initialRoomCode?: string;
   sessions: SessionHistoryItem[];
+  matchHistory?: UserGameHistoryEntry[];
+  friends?: FriendItem[];
+  onInspectFriend?: (target: ProfileModalTarget) => void;
+  social?: SocialState;
+  myUid?: string | null;
+  myName?: string;
+  myAvatarId?: string;
+  onRefreshSocial?: () => Promise<void> | void;
+  onInviteToLobby?: (targetUid: string, targetName: string) => Promise<void> | void;
+  onRequestSignIn?: () => void;
 };
 
 const CODE_SLOTS = 6;
-
-function menuErrorText(code: ErrorCode): string {
-  switch (code) {
-    case 'unknown-room':
-      return 'Room code not found. Double-check the letters and try again.';
-    case 'room-full':
-      return 'That room is already full.';
-    case 'match-already-running':
-      return 'That match is locked while in progress.';
-    case 'invalid-nickname':
-      return 'Please pick a valid username first.';
-    default:
-      return 'Could not enter room. Please try again.';
-  }
-}
 
 function sessionSubtitle(item: SessionHistoryItem): string {
   const modeLabel = item.roomMode === 'public' ? 'Public' : 'Private';
@@ -62,18 +64,28 @@ function sessionSubtitle(item: SessionHistoryItem): string {
 }
 
 export function MenuScreen({
-  nickname,
   connected,
   joinedRoomCodes = [],
   socialBadgeCount = 0,
+  isSignedIn = false,
   onChoose,
   onBack,
   onOpenHistory,
-  onOpenProfile,
-  lastError,
   initialRoomCode = '',
   sessions,
+  matchHistory = [],
+  friends = [],
+  onSignIn,
+  social,
+  myUid,
+  myName,
+  myAvatarId,
+  onRefreshSocial,
+  onInviteToLobby,
+  onRequestSignIn,
+  nickname,
 }: MenuScreenProps) {
+  const [inviteModalOpen, setInviteModalOpen] = useState(false);
   const [roomCode, setRoomCode] = useState(
     initialRoomCode
       .trim()
@@ -83,23 +95,29 @@ export function MenuScreen({
   );
   const slotRefs = useRef<Array<HTMLInputElement | null>>([]);
   const code = roomCode.trim().toUpperCase();
-  const canJoin = connected && code.length > 0;
+  const canJoin = code.length > 0;
 
   const activePublicCount = sessions.filter(
-    (s) => s.status === 'active' && s.roomMode === 'public',
+    (s) =>
+      s.status === 'active' &&
+      s.roomMode === 'public' &&
+      (s.connectedHumanCount === undefined || s.connectedHumanCount > 0),
   ).length;
 
   const recentLobbies = useMemo(() => {
     const joinedSet = new Set(joinedRoomCodes);
-    return [...sessions]
+    return sessions
+      .filter(
+        (item) =>
+          item.status === 'active' &&
+          (item.connectedHumanCount === undefined || item.connectedHumanCount > 0),
+      )
       .sort((a, b) => {
-        if (a.status !== b.status) return a.status === 'active' ? -1 : 1;
         const aMine = joinedSet.has(a.roomCode) ? 1 : 0;
         const bMine = joinedSet.has(b.roomCode) ? 1 : 0;
         if (aMine !== bMine) return bMine - aMine;
         return b.sessionSeq - a.sessionSeq;
-      })
-      .slice(0, 2);
+      });
   }, [sessions, joinedRoomCodes]);
 
   const chars = Array.from({ length: CODE_SLOTS }, (_, i) => code[i] ?? '');
@@ -147,6 +165,67 @@ export function MenuScreen({
     }
   }
 
+  const joinByCodeForm = (
+    <form
+      className="fw-menu-side-block"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (canJoin) onChoose({ kind: 'join', roomCode: code });
+      }}
+    >
+      <div className="fw-menu-card__top">
+        <span className="fw-menu-card__kicker">Room Code</span>
+        <span className="fw-mode-card__icon" aria-hidden="true">
+          <KeyRound size={17} />
+        </span>
+      </div>
+      <div className="fw-menu-card__body">
+        <h2 className="fw-h2">Join by Code</h2>
+        <p className="fw-body">Enter a 6-character code to jump into a lobby.</p>
+      </div>
+
+      <div
+        className="fw-menu-code-slots"
+        role="group"
+        aria-label="6-character room code"
+      >
+        {chars.map((ch, idx) => (
+          <input
+            key={idx}
+            ref={(el) => {
+              slotRefs.current[idx] = el;
+            }}
+            type="text"
+            inputMode="text"
+            maxLength={6}
+            value={ch}
+            placeholder={'ABC123'[idx]}
+            aria-label={`Room code character ${idx + 1}`}
+            autoComplete="off"
+            autoCapitalize="characters"
+            spellCheck={false}
+            className="fw-menu-code-slot fw-mono"
+            onChange={(event) => setSlotChar(idx, event.target.value)}
+            onKeyDown={(event) => handleSlotKeyDown(idx, event)}
+            onFocus={(event) => event.currentTarget.select()}
+          />
+        ))}
+      </div>
+
+      <div className="fw-menu-card__foot">
+        <button
+          type="submit"
+          className="fw-btn fw-btn--primary fw-btn--block"
+          disabled={!canJoin}
+          aria-label="Join the room with this code"
+        >
+          <span>{connected ? 'Join Room' : 'Connecting…'}</span>
+          <ArrowRight size={15} aria-hidden="true" />
+        </button>
+      </div>
+    </form>
+  );
+
   return (
     <main className="fw-page fw-menu-page fw-stack" aria-labelledby="fw-menu-title">
       <div className="fw-page-topbar">
@@ -163,24 +242,22 @@ export function MenuScreen({
         </div>
       </div>
 
-      {lastError ? (
-        <p className="fw-feedback-error" role="alert">
-          {menuErrorText(lastError)}
-        </p>
-      ) : null}
-
       <div className="fw-menu-shell">
         <section className="fw-menu-left" aria-label="Game modes">
-          <p className="fw-menu-section-label">GAME MODES</p>
+          <header className="fw-menu-hero">
+            <div className="fw-menu-hero__top">
+              <span className="fw-menu-card__kicker">Play Hub · Roche</span>
+              <span className="fw-menu-hero__meta fw-mono">1–8 Seats</span>
+            </div>
 
-          <header className="fw-stack-sm" style={{ gap: 4 }}>
-            <p className="fw-kicker fw-kicker--red">Play Fuseword</p>
-            <h1 id="fw-menu-title" className="fw-title">
-              Choose a Mode
-            </h1>
-            <p className="fw-body">
-              Public matchmaking, solo drills, or private friend rooms.
-            </p>
+            <div className="fw-menu-hero__content">
+              <h1 id="fw-menu-title" className="fw-title fw-menu-hero__title">
+                Choose a Mode
+              </h1>
+              <p className="fw-body fw-menu-hero__lead">
+                Start a quick match, practice solo against bots, host a private table, or join friends with a room code.
+              </p>
+            </div>
           </header>
 
           <article className="fw-menu-card fw-menu-card--featured">
@@ -196,18 +273,17 @@ export function MenuScreen({
             </div>
             <div className="fw-menu-card__split">
               <div className="fw-menu-card__body">
-                <h2 className="fw-h2">Random Match</h2>
-                <p className="fw-body">Join an open public room.</p>
+                <h2 className="fw-h2">Quick Match</h2>
+                <p className="fw-body">Join an open public room and play immediately.</p>
               </div>
               <button
                 type="button"
                 className="fw-btn fw-btn--primary fw-btn--sm fw-menu-random-btn"
-                disabled={!connected}
                 onClick={() => onChoose({ kind: 'quick-play' })}
-                aria-label="Find a random public match"
+                aria-label="Find an open public match"
               >
                 <Shuffle size={14} aria-hidden="true" />
-                <span>Find Match</span>
+                <span>{connected ? 'Find Match' : 'Connecting…'}</span>
                 <ArrowRight size={14} aria-hidden="true" />
               </button>
             </div>
@@ -229,7 +305,6 @@ export function MenuScreen({
                 <button
                   type="button"
                   className="fw-btn fw-btn--ghost fw-btn--block"
-                  disabled={!connected}
                   onClick={() => onChoose({ kind: 'custom' })}
                   aria-label="Open custom solo lobby"
                 >
@@ -254,7 +329,6 @@ export function MenuScreen({
                 <button
                   type="button"
                   className="fw-btn fw-btn--ghost fw-btn--block"
-                  disabled={!connected}
                   onClick={() => onChoose({ kind: 'create' })}
                   aria-label="Create a private multiplayer room"
                 >
@@ -266,75 +340,29 @@ export function MenuScreen({
           </div>
         </section>
 
-        <aside className="fw-menu-right" aria-label="Lobby and quick access">
-          <p className="fw-menu-section-label">LOBBY &amp; QUICK ACCESS</p>
-
+        <aside className="fw-menu-right" aria-label="Join room and recent sessions">
           <div className="fw-menu-card fw-menu-sidebar-card">
-            <form
-              className="fw-menu-side-block"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (canJoin) onChoose({ kind: 'join', roomCode: code });
-              }}
-            >
-              <span className="fw-menu-side-label">JOIN BY CODE</span>
-              <h2 className="fw-h3 fw-menu-side-heading">
-                <KeyRound size={15} aria-hidden="true" />
-                <span>Join Room by Code</span>
-              </h2>
-              <p className="fw-small">Enter a 6-character room code.</p>
-
-              <div
-                className="fw-menu-code-slots"
-                role="group"
-                aria-label="6-character room code"
-              >
-                {chars.map((ch, idx) => (
-                  <input
-                    key={idx}
-                    ref={(el) => {
-                      slotRefs.current[idx] = el;
-                    }}
-                    type="text"
-                    inputMode="text"
-                    maxLength={6}
-                    value={ch}
-                    placeholder={'ABC123'[idx]}
-                    aria-label={`Room code character ${idx + 1}`}
-                    autoComplete="off"
-                    autoCapitalize="characters"
-                    spellCheck={false}
-                    className="fw-menu-code-slot fw-mono"
-                    onChange={(event) => setSlotChar(idx, event.target.value)}
-                    onKeyDown={(event) => handleSlotKeyDown(idx, event)}
-                    onFocus={(event) => event.currentTarget.select()}
-                  />
-                ))}
-              </div>
-
-              <button
-                type="submit"
-                className="fw-btn fw-btn--primary fw-btn--block"
-                disabled={!canJoin}
-                aria-label="Join the room with this code"
-              >
-                <span>Join Room</span>
-                <ArrowRight size={15} aria-hidden="true" />
-              </button>
-            </form>
+            {joinByCodeForm}
 
             <div className="fw-menu-side-sep" role="separator" />
 
-            <div className="fw-menu-side-block">
-              <span className="fw-menu-side-label">REJOIN RECENT ROOMS</span>
+            <div
+              className={[
+                'fw-menu-side-block',
+                'fw-menu-side-block--recent',
+                recentLobbies.length === 0 && matchHistory.length === 0
+                  ? 'fw-menu-side-block--recent-empty'
+                  : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+            >
               <h2 className="fw-h3 fw-menu-side-heading">
                 <History size={15} aria-hidden="true" />
-                <span>Recent Lobbies</span>
+                <span>Recent Sessions</span>
               </h2>
 
-              {recentLobbies.length === 0 ? (
-                <p className="fw-small">No active lobbies yet.</p>
-              ) : (
+              {recentLobbies.length > 0 ? (
                 <ul className="fw-menu-recent-list">
                   {recentLobbies.map((item) => {
                     const isActive = item.status === 'active';
@@ -342,7 +370,7 @@ export function MenuScreen({
                       <li key={item.roomCode} className="fw-menu-recent-row">
                         <div className="fw-menu-recent-row__info">
                           <span className="fw-menu-recent-row__code fw-mono">
-                            #{item.roomCode} ({item.roomMode === 'public' ? 'Random' : 'Private'})
+                            #{item.roomCode} ({item.roomMode === 'public' ? 'Public' : 'Private'})
                           </span>
                           <span className="fw-small">{sessionSubtitle(item)}</span>
                         </div>
@@ -350,10 +378,9 @@ export function MenuScreen({
                           <button
                             type="button"
                             className="fw-btn fw-btn--ghost fw-btn--sm"
-                            disabled={!connected}
                             onClick={() => onChoose({ kind: 'join', roomCode: item.roomCode })}
                           >
-                            Rejoin
+                            Join
                           </button>
                         ) : (
                           <span className="fw-small fw-mono">Over</span>
@@ -362,6 +389,25 @@ export function MenuScreen({
                     );
                   })}
                 </ul>
+              ) : matchHistory.length > 0 ? (
+                <ul className="fw-menu-recent-list">
+                  {matchHistory.slice(0, 3).map((item) => (
+                    <li key={item.id} className="fw-menu-recent-row">
+                      <div className="fw-menu-recent-row__info">
+                        <span className="fw-menu-recent-row__code fw-mono">
+                          #{item.roomCode} · {item.won ? 'Victory' : `Rank #${item.rank}/${item.totalPlayers}`}
+                        </span>
+                        <span className="fw-small">
+                          {item.score.toLocaleString('en-US')} pts · {item.roomMode === 'public' ? 'Public' : 'Private'}
+                        </span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="fw-menu-recent-empty">
+                  <p className="fw-small">No recent lobbies or matches yet.</p>
+                </div>
               )}
 
               <button
@@ -370,37 +416,105 @@ export function MenuScreen({
                 onClick={onOpenHistory}
                 aria-label="Open room and match history"
               >
-                <span>View Match History</span>
+                <span>
+                  Match History
+                  {matchHistory.length > 0 ? ` (${matchHistory.length})` : ''}
+                </span>
                 <ArrowRight size={14} aria-hidden="true" />
               </button>
             </div>
 
-            <div className="fw-menu-side-sep" role="separator" />
-
-            <div className="fw-menu-side-block fw-menu-side-block--bottom">
-              <span className="fw-menu-side-label">YOUR PARTY STATUS</span>
-              <div className="fw-menu-party-info">
-                <span className="fw-menu-party-info__host">
-                  Player: {nickname || 'Guest'}
-                </span>
-                <span className="fw-small">
-                  {connected ? 'Connected · Ready to play' : 'Connecting…'}
-                </span>
+            <div className="fw-menu-side-block fw-menu-side-block--friends">
+              <div className="fw-menu-side-sep" role="separator" />
+              <div className="fw-row-between">
+                <h2 className="fw-h3 fw-menu-side-heading">
+                  <Users size={15} aria-hidden="true" />
+                  <span>Friends{friends.length > 0 ? ` (${friends.length})` : ''}</span>
+                </h2>
+                {friends.length > 0 ? (
+                  <button
+                    type="button"
+                    className="fw-menu-mini-action"
+                    onClick={() => setInviteModalOpen(true)}
+                    aria-label="Find and invite friends"
+                    title="Find and invite friends"
+                  >
+                    <UserPlus size={13} aria-hidden="true" />
+                    <span>Invite{socialBadgeCount > 0 ? ` (${socialBadgeCount})` : ''}</span>
+                  </button>
+                ) : null}
               </div>
-              <button
-                type="button"
-                className="fw-btn fw-btn--ghost fw-btn--block"
-                onClick={onOpenProfile}
-              >
-                <UserPlus size={15} aria-hidden="true" />
-                <span>
-                  Friends &amp; Invites{socialBadgeCount > 0 ? ` (${socialBadgeCount})` : ''}
-                </span>
-              </button>
+
+              {friends.length > 0 ? (
+                <ul className="fw-menu-friends-list" aria-label="Friends list">
+                  {friends.map((friend) => (
+                    <li key={friend.uid} className="fw-menu-friend-row">
+                      <button
+                        type="button"
+                        className="fw-menu-friend-btn"
+                        onClick={() => setInviteModalOpen(true)}
+                        aria-label={`Invite or connect with ${friend.displayName}`}
+                      >
+                        <span className="fw-menu-friend-avatar-wrap">
+                          <img
+                            src={getAvatarDataUri(friend.avatarId)}
+                            alt=""
+                            className="fw-menu-friend-avatar"
+                          />
+                          <span
+                            className={`fw-presence-dot fw-presence-dot--${friend.onlineStatus}`}
+                            aria-hidden="true"
+                          />
+                        </span>
+                        <div className="fw-menu-friend-info">
+                          <span className="fw-menu-friend-name">{friend.displayName}</span>
+                          <span className="fw-small fw-menu-friend-status">
+                            {friend.onlineStatus === 'in-lobby'
+                              ? 'In Lobby'
+                              : friend.onlineStatus === 'online'
+                                ? 'Online'
+                                : 'Offline'}
+                          </span>
+                        </div>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="fw-menu-friends-empty">
+                  <p className="fw-small">No friends added yet.</p>
+                  <button
+                    type="button"
+                    className="fw-btn fw-btn--primary fw-btn--block fw-menu-add-friends-btn"
+                    onClick={() => setInviteModalOpen(true)}
+                    aria-label="Find friends or send invites"
+                  >
+                    <UserPlus size={15} aria-hidden="true" />
+                    <span>Find &amp; Invite Friends</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </aside>
       </div>
+
+      <ShareRoomModal
+        open={inviteModalOpen}
+        roomCode={initialRoomCode || null}
+        myUid={myUid}
+        myName={myName ?? nickname}
+        myAvatarId={myAvatarId}
+        isSignedIn={isSignedIn}
+        social={social}
+        onRefreshSocial={onRefreshSocial}
+        onInviteToLobby={onInviteToLobby}
+        onRequestSignIn={() => {
+          setInviteModalOpen(false);
+          (onRequestSignIn ?? onSignIn)?.();
+        }}
+        onClose={() => setInviteModalOpen(false)}
+      />
     </main>
   );
 }

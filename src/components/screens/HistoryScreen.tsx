@@ -67,8 +67,22 @@ export function HistoryScreen({
   const [filter, setFilter] = useState<SessionFilter>('all');
   const joinedSet = useMemo(() => new Set(joinedRoomCodes), [joinedRoomCodes]);
 
+  const visibleSessions = useMemo(
+    () =>
+      sessions.filter(
+        (item) =>
+          !(
+            item.status === 'active' &&
+            item.connectedHumanCount !== undefined &&
+            item.connectedHumanCount <= 0 &&
+            (item.botCount ?? 0) > 0
+          ),
+      ),
+    [sessions],
+  );
+
   const orderedSessions = useMemo(() => {
-    const filtered = sessions.filter((item) => {
+    const filtered = visibleSessions.filter((item) => {
       if (filter === 'active') return item.status === 'active';
       if (filter === 'over') return item.status === 'over';
       return true;
@@ -80,10 +94,10 @@ export function HistoryScreen({
       if (aMine !== bMine) return bMine - aMine;
       return b.sessionSeq - a.sessionSeq;
     });
-  }, [sessions, filter, joinedSet]);
+  }, [visibleSessions, filter, joinedSet]);
 
-  const activeCount = sessions.filter((s) => s.status === 'active').length;
-  const overCount = sessions.filter((s) => s.status === 'over').length;
+  const activeCount = visibleSessions.filter((s) => s.status === 'active').length;
+  const overCount = visibleSessions.filter((s) => s.status === 'over').length;
 
   return (
     <main className="fw-page fw-history-page fw-stack" aria-labelledby="fw-history-page-title">
@@ -168,7 +182,7 @@ export function HistoryScreen({
         {orderedSessions.length === 0 ? (
           <p className="fw-history__empty">
             {filter === 'active'
-              ? 'No live rooms right now. Create a room or start a random match to see it here.'
+              ? 'No live rooms right now. Create a room or start a quick match to see it here.'
               : filter === 'over'
                 ? 'No ended rooms recorded in this server session yet.'
                 : 'No room sessions recorded yet.'}
@@ -209,7 +223,7 @@ export function HistoryScreen({
                         {isActive ? 'LIVE' : 'OVER'}
                       </span>
                       <span className="fw-history-row__mode">
-                        {item.roomMode === 'public' ? 'Random' : 'Private'}
+                        {item.roomMode === 'public' ? 'Public' : 'Private'}
                       </span>
                       {isMine ? <span className="fw-history-row__mine">Joined</span> : null}
                     </div>
@@ -344,7 +358,7 @@ export function HistoryScreen({
                         {item.roomCode}
                       </span>
                       <span className="fw-small">
-                        {item.roomMode === 'public' ? 'Random' : 'Private'} · {item.constraints}
+                        {item.roomMode === 'public' ? 'Public' : 'Private'} · {item.constraints}
                       </span>
                     </div>
                     <div className="fw-cookie-history__actions">

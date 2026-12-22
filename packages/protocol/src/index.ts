@@ -36,9 +36,33 @@ export const TIMEOUT_DESTINATIONS: readonly TimeoutDestination[] = [
   'keep-life',
 ];
 
-export type FuseSpeed = 'relaxed' | 'standard' | 'blitz' | 'sudden';
+export type WrongWordPenalty = 'retry' | 'lose-life' | 'pass-turn' | 'lose-life-pass';
 
-export const FUSE_SPEEDS: readonly FuseSpeed[] = ['relaxed', 'standard', 'blitz', 'sudden'];
+export const WRONG_WORD_PENALTIES: readonly WrongWordPenalty[] = [
+  'retry',
+  'lose-life',
+  'pass-turn',
+  'lose-life-pass',
+];
+
+export type FuseSpeed = 'relaxed' | 'standard' | 'blitz' | 'sudden' | 'random';
+
+export const FUSE_SPEEDS: readonly FuseSpeed[] = [
+  'relaxed',
+  'standard',
+  'blitz',
+  'sudden',
+  'random',
+];
+
+export type MatchDifficulty = 'easy' | 'standard' | 'hard' | 'random';
+
+export const MATCH_DIFFICULTIES: readonly MatchDifficulty[] = [
+  'easy',
+  'standard',
+  'hard',
+  'random',
+];
 
 export type SyllableDifficulty =
   | 'easy'
@@ -47,7 +71,8 @@ export type SyllableDifficulty =
   | 'prefixes'
   | 'endings'
   | 'rare-blitz'
-  | 'long-chunks';
+  | 'long-chunks'
+  | 'random';
 
 export const SYLLABLE_DIFFICULTIES: readonly SyllableDifficulty[] = [
   'easy',
@@ -57,6 +82,7 @@ export const SYLLABLE_DIFFICULTIES: readonly SyllableDifficulty[] = [
   'endings',
   'rare-blitz',
   'long-chunks',
+  'random',
 ];
 
 export type WordLengthMode =
@@ -147,14 +173,14 @@ export type BotTierInfo = {
 };
 
 export const BOT_TIERS: readonly BotTierInfo[] = [
-  { id: 'spark', label: 'Spark', shortLabel: 'Spark', level: 1, rating: 600, summary: 'Short 3–5 letter words · Relaxed pace' },
-  { id: 'ember', label: 'Ember', shortLabel: 'Ember', level: 2, rating: 850, summary: 'Everyday 3–6 letter words · Casual pace' },
-  { id: 'wick', label: 'Wick', shortLabel: 'Wick', level: 3, rating: 1100, summary: 'Steady 3–7 letter vocabulary · Moderate' },
-  { id: 'flare', label: 'Flare', shortLabel: 'Flare', level: 4, rating: 1350, summary: 'Balanced 4–9 letter lexicon · Clockwise mix' },
-  { id: 'blaze', label: 'Blaze', shortLabel: 'Blaze', level: 5, rating: 1600, summary: 'Quick 4–10 letter recall · Tactical' },
-  { id: 'pyro', label: 'Pyro', shortLabel: 'Pyro', level: 6, rating: 1850, summary: 'Sharp broad vocabulary · Fast thinker' },
-  { id: 'nova', label: 'Nova', shortLabel: 'Nova', level: 7, rating: 2150, summary: 'Deep high-scoring words · Precision focus' },
-  { id: 'apex', label: 'Apex', shortLabel: 'Apex', level: 8, rating: 2450, summary: 'Master lexicon · Fastest strategic play' },
+  { id: 'spark', label: 'Bronze', shortLabel: 'Bronze', level: 1, rating: 600, summary: 'Short 3–5 letter words · Relaxed pace' },
+  { id: 'ember', label: 'Silver', shortLabel: 'Silver', level: 2, rating: 1400, summary: 'Everyday 3–6 letter words · Casual pace' },
+  { id: 'wick', label: 'Gold', shortLabel: 'Gold', level: 3, rating: 2600, summary: 'Steady 3–7 letter vocabulary · Moderate' },
+  { id: 'flare', label: 'Platinum', shortLabel: 'Platinum', level: 4, rating: 4000, summary: 'Balanced 4–9 letter lexicon · Tactical mix' },
+  { id: 'blaze', label: 'Diamond', shortLabel: 'Diamond', level: 5, rating: 5400, summary: 'Quick 4–10 letter recall · Tactical' },
+  { id: 'pyro', label: 'Crown', shortLabel: 'Crown', level: 6, rating: 6700, summary: 'Sharp broad vocabulary · Fast thinker' },
+  { id: 'nova', label: 'Ace', shortLabel: 'Ace', level: 7, rating: 7900, summary: 'Deep high-scoring words · Precision focus' },
+  { id: 'apex', label: 'Legendary', shortLabel: 'Legendary', level: 8, rating: 9000, summary: 'Master lexicon · Fastest strategic play' },
 ];
 
 export type SessionStatus = 'active' | 'over';
@@ -190,6 +216,7 @@ export type JoinRoom = {
   roomCode: string;
   nickname: string;
   avatarId?: string;
+  avatarUrl?: string;
 };
 
 export type ResumeRoom = {
@@ -259,9 +286,11 @@ export type UpdateSettings = {
   minWordLength: number;
   wordLengthMode?: WordLengthMode;
   fuseSpeed: FuseSpeed;
+  difficulty?: MatchDifficulty;
   syllableDifficulty: SyllableDifficulty;
   wordConstraint: WordConstraint;
   lifeRegainMode?: LifeRegainMode;
+  wrongWordPenalty?: WrongWordPenalty;
   allowLateJoin: boolean;
 };
 
@@ -280,6 +309,7 @@ export type UpdateNickname = {
   type: 'update-nickname';
   nickname: string;
   avatarId?: string;
+  avatarUrl?: string;
 };
 
 export type ClientMessage =
@@ -311,6 +341,7 @@ export type ClientPlayer = {
   lives: number;
   score: number;
   avatarId?: string;
+  avatarUrl?: string;
   isBot: boolean;
   botTier?: BotTierId;
   botGradeLabel?: string;
@@ -332,9 +363,11 @@ export type RoomSettings = {
   minWordLength: number;
   wordLengthMode?: WordLengthMode;
   fuseSpeed: FuseSpeed;
+  difficulty?: MatchDifficulty;
   syllableDifficulty: SyllableDifficulty;
   wordConstraint: WordConstraint;
   lifeRegainMode?: LifeRegainMode;
+  wrongWordPenalty?: WrongWordPenalty;
   allowLateJoin: boolean;
 };
 
@@ -352,6 +385,7 @@ export type ClientSnapshot = {
   settings: RoomSettings;
   round: number;
   countdownDurationMs: number | null;
+  searchElapsedMs?: number;
   activeConstraintHint?: string | null;
   minWordLengthActive?: number;
 };
@@ -530,6 +564,10 @@ export function isFuseSpeed(input: unknown): input is FuseSpeed {
   return typeof input === 'string' && (FUSE_SPEEDS as readonly string[]).includes(input);
 }
 
+export function isMatchDifficulty(input: unknown): input is MatchDifficulty {
+  return typeof input === 'string' && (MATCH_DIFFICULTIES as readonly string[]).includes(input);
+}
+
 export function isSyllableDifficulty(input: unknown): input is SyllableDifficulty {
   return typeof input === 'string' && (SYLLABLE_DIFFICULTIES as readonly string[]).includes(input);
 }
@@ -554,6 +592,22 @@ export function isTimeoutDestination(input: unknown): input is TimeoutDestinatio
   return typeof input === 'string' && (TIMEOUT_DESTINATIONS as readonly string[]).includes(input);
 }
 
+export function isWrongWordPenalty(input: unknown): input is WrongWordPenalty {
+  return typeof input === 'string' && (WRONG_WORD_PENALTIES as readonly string[]).includes(input);
+}
+
+export const MAX_AVATAR_URL_LENGTH = 512;
+
+export function isAvatarUrl(input: unknown): input is string {
+  return (
+    typeof input === 'string' &&
+    input.length >= 10 &&
+    input.length <= MAX_AVATAR_URL_LENGTH &&
+    input.startsWith('https://') &&
+    !/\s/.test(input)
+  );
+}
+
 export function parseClientMessage(input: unknown): ClientMessage | null {
   if (!isRecord(input) || !hasEnvelope(input)) {
     return null;
@@ -576,6 +630,10 @@ export function parseClientMessage(input: unknown): ClientMessage | null {
       if (avatarId !== undefined && !isAvatarId(avatarId)) {
         return null;
       }
+      const avatarUrl = input.avatarUrl;
+      if (avatarUrl !== undefined && !isAvatarUrl(avatarUrl)) {
+        return null;
+      }
       return {
         v: PROTOCOL_VERSION,
         type: 'create-room',
@@ -583,6 +641,7 @@ export function parseClientMessage(input: unknown): ClientMessage | null {
         ...(botCount === undefined ? {} : { botCount }),
         ...(soloDefault === undefined ? {} : { soloDefault }),
         ...(avatarId === undefined ? {} : { avatarId }),
+        ...(avatarUrl === undefined ? {} : { avatarUrl }),
       };
     }
 
@@ -594,11 +653,16 @@ export function parseClientMessage(input: unknown): ClientMessage | null {
       if (avatarId !== undefined && !isAvatarId(avatarId)) {
         return null;
       }
+      const avatarUrl = input.avatarUrl;
+      if (avatarUrl !== undefined && !isAvatarUrl(avatarUrl)) {
+        return null;
+      }
       return {
         v: PROTOCOL_VERSION,
         type: 'quick-play',
         nickname: input.nickname,
         ...(avatarId === undefined ? {} : { avatarId }),
+        ...(avatarUrl === undefined ? {} : { avatarUrl }),
       };
     }
 
@@ -621,12 +685,17 @@ export function parseClientMessage(input: unknown): ClientMessage | null {
       if (avatarId !== undefined && !isAvatarId(avatarId)) {
         return null;
       }
+      const avatarUrl = input.avatarUrl;
+      if (avatarUrl !== undefined && !isAvatarUrl(avatarUrl)) {
+        return null;
+      }
       return {
         v: PROTOCOL_VERSION,
         type: 'join-room',
         roomCode: normalizedCode,
         nickname: input.nickname,
         ...(avatarId === undefined ? {} : { avatarId }),
+        ...(avatarUrl === undefined ? {} : { avatarUrl }),
       };
     }
 
@@ -718,9 +787,11 @@ export function parseClientMessage(input: unknown): ClientMessage | null {
         minWordLength,
         wordLengthMode,
         fuseSpeed,
+        difficulty,
         syllableDifficulty,
         wordConstraint,
         lifeRegainMode,
+        wrongWordPenalty,
         allowLateJoin,
       } = input;
       const livesOk =
@@ -749,6 +820,9 @@ export function parseClientMessage(input: unknown): ClientMessage | null {
       const resolvedFuseSpeed = fuseSpeed === undefined ? 'standard' : fuseSpeed;
       const fuseSpeedOk = isFuseSpeed(resolvedFuseSpeed);
 
+      const resolvedDifficulty = difficulty === undefined ? 'standard' : difficulty;
+      const difficultyOk = isMatchDifficulty(resolvedDifficulty);
+
       const resolvedSyllableDiff = syllableDifficulty === undefined ? 'standard' : syllableDifficulty;
       const syllableDiffOk = isSyllableDifficulty(resolvedSyllableDiff);
 
@@ -757,6 +831,9 @@ export function parseClientMessage(input: unknown): ClientMessage | null {
 
       const resolvedLifeRegain = lifeRegainMode === undefined ? 'off' : lifeRegainMode;
       const lifeRegainOk = isLifeRegainMode(resolvedLifeRegain);
+
+      const resolvedWrongPenalty = wrongWordPenalty === undefined ? 'retry' : wrongWordPenalty;
+      const wrongPenaltyOk = isWrongWordPenalty(resolvedWrongPenalty);
 
       const resolvedAllowLateJoin = allowLateJoin === undefined ? true : allowLateJoin;
       const lateJoinOk = typeof resolvedAllowLateJoin === 'boolean';
@@ -770,9 +847,11 @@ export function parseClientMessage(input: unknown): ClientMessage | null {
         !minLenOk ||
         !lengthModeOk ||
         !fuseSpeedOk ||
+        !difficultyOk ||
         !syllableDiffOk ||
         !constraintOk ||
         !lifeRegainOk ||
+        !wrongPenaltyOk ||
         !lateJoinOk
       ) {
         return null;
@@ -788,9 +867,11 @@ export function parseClientMessage(input: unknown): ClientMessage | null {
         minWordLength: resolvedMinLen as number,
         wordLengthMode: resolvedLengthMode as WordLengthMode,
         fuseSpeed: resolvedFuseSpeed as FuseSpeed,
+        difficulty: resolvedDifficulty as MatchDifficulty,
         syllableDifficulty: resolvedSyllableDiff as SyllableDifficulty,
         wordConstraint: resolvedConstraint as WordConstraint,
         lifeRegainMode: resolvedLifeRegain as LifeRegainMode,
+        wrongWordPenalty: resolvedWrongPenalty as WrongWordPenalty,
         allowLateJoin: resolvedAllowLateJoin as boolean,
       };
     }
@@ -818,11 +899,16 @@ export function parseClientMessage(input: unknown): ClientMessage | null {
       if (avatarId !== undefined && !isAvatarId(avatarId)) {
         return null;
       }
+      const avatarUrl = input.avatarUrl;
+      if (avatarUrl !== undefined && !isAvatarUrl(avatarUrl)) {
+        return null;
+      }
       return {
         v: PROTOCOL_VERSION,
         type: 'update-nickname',
         nickname: input.nickname,
         ...(avatarId === undefined ? {} : { avatarId }),
+        ...(avatarUrl === undefined ? {} : { avatarUrl }),
       };
     }
 
@@ -873,13 +959,14 @@ export function isClientSnapshot(input: unknown): input is ClientSnapshot {
       !Number.isInteger(player.score) ||
       player.score < 0 ||
       (player.avatarId !== undefined && !isAvatarId(player.avatarId)) ||
+      (player.avatarUrl !== undefined && !isAvatarUrl(player.avatarUrl)) ||
       typeof player.isBot !== 'boolean' ||
       (player.botTier !== undefined && !isBotTierId(player.botTier)) ||
       (player.botGradeLabel !== undefined && !isBoundedString(player.botGradeLabel, 32)) ||
       (player.botLevel !== undefined &&
         (typeof player.botLevel !== 'number' || !Number.isInteger(player.botLevel) || player.botLevel < 1 || player.botLevel > 20)) ||
       (player.botRating !== undefined &&
-        (typeof player.botRating !== 'number' || !Number.isInteger(player.botRating) || player.botRating < 100 || player.botRating > 5000)) ||
+        (typeof player.botRating !== 'number' || !Number.isInteger(player.botRating) || player.botRating < 100 || player.botRating > 10000)) ||
       (player.botCountry !== undefined && !isBoundedString(player.botCountry, 32)) ||
       typeof player.connected !== 'boolean' ||
       typeof player.ready !== 'boolean' ||
@@ -926,9 +1013,11 @@ export function isClientSnapshot(input: unknown): input is ClientSnapshot {
     settings.minWordLength >= 3 && settings.minWordLength <= 8 &&
     (settings.wordLengthMode === undefined || isWordLengthMode(settings.wordLengthMode)) &&
     isFuseSpeed(settings.fuseSpeed) &&
+    (settings.difficulty === undefined || isMatchDifficulty(settings.difficulty)) &&
     isSyllableDifficulty(settings.syllableDifficulty) &&
     isWordConstraint(settings.wordConstraint) &&
     (settings.lifeRegainMode === undefined || isLifeRegainMode(settings.lifeRegainMode)) &&
+    (settings.wrongWordPenalty === undefined || isWrongWordPenalty(settings.wrongWordPenalty)) &&
     typeof settings.allowLateJoin === 'boolean';
   if (!settingsOk) {
     return false;
@@ -945,6 +1034,15 @@ export function isClientSnapshot(input: unknown): input is ClientSnapshot {
       !Number.isFinite(input.countdownDurationMs) ||
       input.countdownDurationMs < 0 ||
       input.countdownDurationMs > 120_000)
+  ) {
+    return false;
+  }
+  if (
+    input.searchElapsedMs !== undefined &&
+    (typeof input.searchElapsedMs !== 'number' ||
+      !Number.isFinite(input.searchElapsedMs) ||
+      input.searchElapsedMs < 0 ||
+      input.searchElapsedMs > 86_400_000)
   ) {
     return false;
   }

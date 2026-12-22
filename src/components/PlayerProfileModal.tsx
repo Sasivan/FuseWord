@@ -1,36 +1,42 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Bot,
   Check,
   Clock,
+  History,
   Send,
-  Shield,
   Sparkles,
   Trophy,
   UserCheck,
   UserMinus,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
-import { getAvatarDataUri } from '../lib/avatars.js';
+import { PlayerAvatar } from './PlayerAvatar.js';
+import { RankIcon } from './RankIcon.js';
 import {
-  acceptDemoOutgoingDemoSim,
   acceptFriendRequest,
   declineOrCancelFriendRequest,
   deriveRankLabel,
   FAVORITE_MODE_OPTIONS,
+  fetchMutualFriends,
   fetchPublicProfile,
-  isDemoUid,
   removeFriend,
   sendFriendRequest,
+  type FriendItem,
   type PublicPlayerProfile,
   type SocialState,
 } from '../lib/social.js';
+import { fetchPublicMatchHistory, type PublicMatchSummary } from '../lib/matchArchive.js';
+import { deriveLeagueLabelFromAggregate } from '../lib/league.js';
+import { pushNotification } from '../lib/notifications.js';
 
 export type ProfileModalTarget = {
   uid?: string | null;
   nickname: string;
   avatarId?: string;
+  avatarUrl?: string;
   isBot?: boolean;
   botGradeLabel?: string;
   botRating?: number;
@@ -47,6 +53,7 @@ type PlayerProfileModalProps = {
   social: SocialState;
   onSocialUpdated: () => Promise<void>;
   onInviteToLobby: (targetUid: string, targetName: string) => Promise<void>;
+  onRequestSignIn?: () => void;
   onClose: () => void;
 };
 
@@ -56,7 +63,7 @@ function buildBotProfile(target: ProfileModalTarget): PublicPlayerProfile {
     displayName: target.nickname,
     displayNameLower: target.nickname.toLowerCase(),
     avatarId: target.avatarId || 'bot-01',
-    bio: `Automated Fuseword sparring contender (${target.botGradeLabel ?? 'Ranked'} tier).`,
+    bio: 'Roche contender.',
     favoriteMode: 'Custom Bot Arena',
     rankLabel: target.botGradeLabel ?? 'Bot',
     bestScore: target.score ?? target.botRating ?? 0,
@@ -86,14 +93,34 @@ function PlayerProfileModalBody({
   social,
   onSocialUpdated,
   onInviteToLobby,
+  onRequestSignIn,
   onClose,
 }: Omit<PlayerProfileModalProps, 'target'> & { target: ProfileModalTarget }) {
   const [resolved, setResolved] = useState<PublicPlayerProfile | null>(() =>
     target.isBot ? buildBotProfile(target) : null,
   );
   const [loading, setLoading] = useState(() => !target.isBot);
+  const [extrasState, setExtrasState] = useState<{
+    key: string;
+    mutualFriends: FriendItem[];
+    publicHistory: PublicMatchSummary[];
+  }>({ key: '', mutualFriends: [], publicHistory: [] });
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [notice, setNoticeRaw] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const setNotice = useCallback((next: { kind: 'ok' | 'err'; text: string } | null) => {
+    setNoticeRaw(next);
+    if (next) {
+      pushNotification({
+        sender: 'friends',
+        senderLabel: target.nickname || 'Friends',
+        kind: next.kind === 'err' ? 'error' : 'message',
+        tone: next.kind === 'err' ? 'error' : 'success',
+        title: next.kind === 'err' ? 'Friends action failed' : target.nickname || 'Friends',
+        detail: next.text,
+        avatarId: target.avatarId,
+      });
+    }
+  }, [target.avatarId, target.nickname]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -121,7 +148,7 @@ function PlayerProfileModalBody({
             displayName: target.nickname,
             displayNameLower: target.nickname.trim().toLowerCase(),
             avatarId: target.avatarId || 'adv-01',
-            bio: 'Active Fuseword room contender.',
+            bio: 'Active Roche room contender.',
             favoriteMode: FAVORITE_MODE_OPTIONS[0],
             rankLabel: deriveRankLabel(0, target.score ?? 0),
             bestScore: target.score ?? 0,
@@ -142,6 +169,38 @@ function PlayerProfileModalBody({
       window.removeEventListener('keydown', onKey);
     };
   }, [target, onClose]);
+
+  const resolvedRealUid =
+    resolved && !resolved.isBot && !resolved.uid.startsWith('guest_') ? resolved.uid : null;
+  const extrasKey = myUid && resolvedRealUid ? `${myUid}::${resolvedRealUid}` : '';
+  const mutualFriends = extrasState.key === extrasKey ? extrasState.mutualFriends : [];
+  const publicHistory = extrasState.key === extrasKey ? extrasState.publicHistory : [];
+  const extraLoading = Boolean(extrasKey) && extrasState.key !== extrasKey;
+
+  useEffect(() => {
+    if (!myUid || !resolvedRealUid) {
+      return;
+    }
+    const currentKey = `${myUid}::${resolvedRealUid}`;
+    let active = true;
+    void Promise.all([
+      resolvedRealUid !== myUid
+        ? fetchMutualFriends(resolvedRealUid, social.friends)
+        : Promise.resolve([]),
+      fetchPublicMatchHistory(resolvedRealUid),
+    ])
+      .then(([mutual, history]) => {
+        if (!active) return;
+        setExtrasState({ key: currentKey, mutualFriends: mutual, publicHistory: history });
+      })
+      .catch(() => {
+        if (!active) return;
+        setExtrasState({ key: currentKey, mutualFriends: [], publicHistory: [] });
+      });
+    return () => {
+      active = false;
+    };
+  }, [myUid, resolvedRealUid, social.friends]);
 
   const profile = resolved;
   const targetUid = profile?.uid ?? target.uid ?? '';
@@ -165,7 +224,9 @@ function PlayerProfileModalBody({
       r.toName.trim().toLowerCase() === target.nickname.trim().toLowerCase(),
   );
 
-  const canInteractLive = Boolean(profile && !profile.isBot && !isSelf && (profile.isDemo || !targetUid.startsWith('guest_')));
+  const canInteractLive = Boolean(
+    myUid && profile && !profile.isBot && !isSelf && !targetUid.startsWith('guest_'),
+  );
 
   const winRate =
     profile && profile.matchesPlayed > 0
@@ -186,19 +247,8 @@ function PlayerProfileModalBody({
       await onSocialUpdated();
       setNotice({
         kind: 'ok',
-        text: isDemoUid(profile.uid)
-          ? `Friend request sent to ${profile.displayName}.`
-          : `Friend request sent to ${profile.displayName}.`,
+        text: `Friend request sent to ${profile.displayName}.`,
       });
-      if (isDemoUid(profile.uid)) {
-        window.setTimeout(() => {
-          void acceptDemoOutgoingDemoSim(myUid, profile.uid).then((accepted) => {
-            if (accepted) {
-              void onSocialUpdated();
-            }
-          });
-        }, 1600);
-      }
     } catch (error) {
       setNotice({
         kind: 'err',
@@ -299,15 +349,21 @@ function PlayerProfileModalBody({
       >
         <div className="fw-player-modal__head">
           <div className="fw-player-modal__identity">
-            <img
-              src={getAvatarDataUri(profile?.avatarId ?? target.avatarId)}
+            <PlayerAvatar
+              avatarId={profile?.avatarId ?? target.avatarId}
+              avatarUrl={target.avatarUrl}
               alt=""
               className="fw-profile-avatar-lg fw-player-modal__avatar"
             />
             <div className="fw-player-modal__titles">
               <div className="fw-player-modal__name-row">
-                <h2 id="fw-player-modal-name" className="fw-h2">
-                  {profile?.displayName ?? target.nickname}
+                <h2 id="fw-player-modal-name" className="fw-h2 fw-name-with-rank">
+                  <span>{profile?.displayName ?? target.nickname}</span>
+                  <RankIcon
+                    tier={profile?.isBot ? (profile.botGradeLabel ?? 'bronze') : (profile?.rankLabel ?? 'unranked')}
+                    size={18}
+                    glow
+                  />
                 </h2>
                 {profile?.isBot ? (
                   <span className="fw-player-tag">
@@ -316,8 +372,8 @@ function PlayerProfileModalBody({
                   </span>
                 ) : (
                   <span className="fw-player-tag">
-                    <Shield size={12} aria-hidden="true" />
-                    <span>{profile?.rankLabel ?? 'Contender'}</span>
+                    <RankIcon tier={profile?.rankLabel ?? 'unranked'} size={13} />
+                    <span>{profile?.rankLabel ?? 'Unranked'}</span>
                   </span>
                 )}
               </div>
@@ -329,14 +385,12 @@ function PlayerProfileModalBody({
                 />
                 <span className="fw-small">
                   {profile?.isBot
-                    ? `AI Rating ${profile.botRating ?? 1200}`
+                    ? `${profile.botGradeLabel ?? 'Bronze'} Rank`
                     : isSelf
                       ? 'Your Public Profile'
-                      : profile?.isDemo
-                        ? `${profile.onlineStatus === 'in-lobby' ? 'In Lobby' : profile.onlineStatus === 'online' ? 'Online' : 'Offline'} · Demo Player`
-                        : profile?.onlineStatus === 'in-lobby'
-                          ? 'In Lobby'
-                          : 'Verified Player'}
+                      : profile?.onlineStatus === 'in-lobby'
+                        ? 'In Lobby'
+                        : 'Verified Player'}
                 </span>
               </div>
             </div>
@@ -486,12 +540,96 @@ function PlayerProfileModalBody({
                       </>
                     )}
                   </>
+                ) : !myUid ? (
+                  <div className="fw-row-between" style={{ width: '100%', gap: 10 }}>
+                    <span className="fw-small">Sign in to add friends or invite.</span>
+                    {onRequestSignIn ? (
+                      <button
+                        type="button"
+                        className="fw-btn fw-btn--ghost fw-btn--sm"
+                        onClick={onRequestSignIn}
+                      >
+                        Sign in
+                      </button>
+                    ) : null}
+                  </div>
                 ) : (
                   <p className="fw-small" style={{ margin: 0 }}>
                     <UserCheck size={13} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 6 }} />
-                    Guest seat in current room — signed-in players appear in search to add as friends.
+                    Guest seat
                   </p>
                 )}
+              </div>
+            ) : null}
+
+            {!profile.isBot && myUid && resolvedRealUid ? (
+              <div className="fw-player-modal__extras">
+                {!isSelf ? (
+                  <div className="fw-stack-sm">
+                    <span className="fw-player-modal__section-label">
+                      <Users size={13} aria-hidden="true" />
+                      <span>Mutual Friends ({mutualFriends.length})</span>
+                    </span>
+                    {mutualFriends.length === 0 ? (
+                      <p className="fw-small" style={{ margin: 0 }}>
+                        {extraLoading ? 'Checking mutual friends…' : 'No mutual friends yet.'}
+                      </p>
+                    ) : (
+                      <div className="fw-mutual-friends">
+                        {mutualFriends.map((mf) => (
+                          <div key={mf.uid} className="fw-mutual-chip">
+                            <PlayerAvatar avatarId={mf.avatarId} alt="" className="fw-mutual-chip__avatar" />
+                            <span className="fw-name-with-rank">
+                              <span>{mf.displayName}</span>
+                              <RankIcon
+                                tier={deriveLeagueLabelFromAggregate(mf.wins, mf.bestScore, mf.matchesPlayed)}
+                                size={12}
+                              />
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+
+                <div className="fw-stack-sm">
+                  <span className="fw-player-modal__section-label">
+                    <History size={13} aria-hidden="true" />
+                    <span>Recent Matches ({publicHistory.length})</span>
+                  </span>
+                  {publicHistory.length === 0 ? (
+                    <p className="fw-small" style={{ margin: 0 }}>
+                      {extraLoading ? 'Loading match history…' : 'No public matches recorded yet.'}
+                    </p>
+                  ) : (
+                    <ul className="fw-public-history-list">
+                      {publicHistory.slice(0, 8).map((m) => (
+                        <li
+                          key={m.id}
+                          className={
+                            m.won
+                              ? 'fw-public-history-row fw-public-history-row--win'
+                              : 'fw-public-history-row'
+                          }
+                        >
+                          <div className="fw-public-history-row__left">
+                            <span className="fw-public-history-row__outcome">
+                              {m.won ? 'Victory' : `#${m.rank}/${m.totalPlayers}`}
+                            </span>
+                            <span className="fw-small fw-mono">{m.roomCode}</span>
+                            <span className="fw-small">
+                              {m.rounds}r · {m.wordsPlayed}w
+                            </span>
+                          </div>
+                          <span className="fw-mono fw-public-history-row__score">
+                            {m.score.toLocaleString('en-US')} pts
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               </div>
             ) : null}
           </div>

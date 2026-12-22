@@ -1,6 +1,7 @@
 import type {
   FuseSpeed,
   LifeRegainMode,
+  MatchDifficulty,
   RoomSettings,
   SyllableDifficulty,
   TimeoutDestination,
@@ -44,7 +45,8 @@ export function createRandomizedSettings(playerCount: number): RoomSettings {
     'wave',
     'last-life-boost',
   ];
-  const fuseSpeeds: FuseSpeed[] = ['relaxed', 'standard', 'blitz', 'sudden'];
+  const difficulties: MatchDifficulty[] = ['easy', 'standard', 'hard', 'random'];
+  const fuseSpeeds: FuseSpeed[] = ['relaxed', 'standard', 'blitz', 'sudden', 'random'];
   const syllableDiffs: SyllableDifficulty[] = [
     'easy',
     'standard',
@@ -53,6 +55,7 @@ export function createRandomizedSettings(playerCount: number): RoomSettings {
     'rare-blitz',
     'long-chunks',
     'hard',
+    'random',
   ];
   const constraints: WordConstraint[] = [
     'none',
@@ -73,11 +76,14 @@ export function createRandomizedSettings(playerCount: number): RoomSettings {
     'rare-letter',
   ];
 
+  const chosenDifficulty = pickOne(difficulties);
+
   return {
     livesPerPlayer: pickOne([1, 2, 3, 4, 5]),
     minWordLength: pickOne([3, 4, 5, 6, 7, 8]),
     wordLengthMode: pickOne(lengthModes),
     fuseSpeed: pickOne(fuseSpeeds),
+    difficulty: chosenDifficulty,
     syllableDifficulty: pickOne(syllableDiffs),
     wordConstraint: pickOne(constraints),
     lifeRegainMode: pickOne(lifeRegains),

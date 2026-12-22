@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { useGSAP } from '@gsap/react';
-import { playSound, setSoundMuted } from '../lib/sounds.js';
 import { Bomb } from './Bomb.js';
 import { ExplosionOverlay } from './ExplosionOverlay.js';
 import { PlayerRow, type PreviewPlayer } from './PlayerRow.js';
@@ -29,7 +28,6 @@ export function MatchPreview() {
   const [feedback, setFeedback] = useState('');
   const [phase, setPhase] = useState<Phase>('playing');
   const [bombPhase, setBombPhase] = useState<'idle' | 'passed' | 'exploded'>('idle');
-  const [muted, setMuted] = useState(true);
   const [lastExplosion, setLastExplosion] = useState<{
     name: string;
     livesLeft: number;
@@ -42,11 +40,6 @@ export function MatchPreview() {
 
   const holder = players.find((player) => player.id === holderId) ?? players[0];
 
-  // Sound starts muted: Howler stays muted until the player opts in.
-  useEffect(() => {
-    setSoundMuted(true);
-  }, []);
-
   useEffect(() => {
     return () => {
       window.clearTimeout(passTimer.current);
@@ -55,15 +48,8 @@ export function MatchPreview() {
 
   const { contextSafe } = useGSAP({ scope: stageRef });
 
-  function toggleSound() {
-    const next = !muted;
-    setMuted(next);
-    setSoundMuted(next);
-  }
-
   function rejectWith(message: string) {
     setFeedback(message);
-    playSound('reject');
     shakeInput();
     pulseFeedback();
   }
@@ -160,8 +146,6 @@ export function MatchPreview() {
     setWord('');
     setFeedback(`${normalised} accepted. The bomb is with ${target.name}.`);
     setSyllable((current) => (current === 'ing' ? 'at' : 'ing'));
-    playSound('accept');
-    playSound('pass');
     pulseFeedback();
     playPassAnimation();
   }
@@ -189,7 +173,6 @@ export function MatchPreview() {
     setPhase('exploded');
     setBombPhase('exploded');
     setFeedback('');
-    playSound('explosion');
 
     if (eliminated && fallback) {
       setHolderId(fallback.id);
@@ -213,14 +196,6 @@ export function MatchPreview() {
     <main className="fw-match">
       <header className="fw-match__top">
         <p className="fw-label">Live match preview</p>
-        <button
-          type="button"
-          className="fw-sound"
-          aria-pressed={muted}
-          onClick={toggleSound}
-        >
-          Sound: {muted ? 'Off' : 'On'}
-        </button>
       </header>
 
       <section className="fw-match__stage" aria-label="Bomb and current syllable" ref={stageRef}>

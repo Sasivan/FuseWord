@@ -15,7 +15,7 @@ import {
   type Lobby,
   type RoomService,
 } from './rooms.js';
-import { createGameSyllableSource, syllablesForDifficulty } from './dictionary.js';
+import { createGameSyllableSource, resolveSyllablesForMatch } from './dictionary.js';
 import { createTokenBucket, tryConsume, type TokenBucket } from './rateLimit.js';
 import {
   createMatchService,
@@ -51,6 +51,13 @@ function errorMessage(code: ErrorCode): ServerMessage {
 
 export const IDLE_SWEEP_INTERVAL_MS = 5_000;
 export const READY_COUNTDOWN_MS = 5_000;
+export const MATCHMAKING_BOT_INTERVAL_MS = 60 * 1000;
+export const MATCHMAKING_THREE_PLAYER_WAIT_MS = 3 * 60 * 1000;
+
+type StealthFillPlan = {
+  mode: 'bot-interval' | 'three-wait';
+  handle: TimerHandle | null;
+};
 
 export type LobbyHandlerOptions = Omit<
   MatchServiceOptions,
@@ -77,7 +84,10 @@ export function createLobbyHandlers(
   const idleTtlMs = matchOptions?.idleRoomTtlMs ?? IDLE_ROOM_TTL_MS;
   const botOnlyTtlMs = matchOptions?.botOnlyRoomTtlMs ?? BOT_ONLY_ROOM_TTL_MS;
   const countdowns = new Map<string, TimerHandle>();
+  const fillPlans = new Map<string, StealthFillPlan>();
+  const publicReadyToStart = new Set<string>();
   const countdownMs = matchOptions?.countdownMs ?? READY_COUNTDOWN_MS;
+  const randomFn = matchOptions?.random ?? Math.random;
   const scheduleCountdown: ScheduleTimer =
     matchOptions?.scheduleTimer ?? ((callback, delayMs) => setTimeout(callback, delayMs));
   const cancelCountdown: CancelTimer =
@@ -104,6 +114,9 @@ export function createLobbyHandlers(
     const snap = matches.get(lobby.code)?.toSnapshot(lobby) ?? service.toSnapshot(lobby);
     if (lobby.phase === 'countdown' || (lobby.phase === 'ended' && countdowns.has(lobby.code))) {
       snap.countdownDurationMs = countdownMs;
+    }
+    if (lobby.mode === 'public' && lobby.phase === 'lobby') {
+      snap.searchElapsedMs = Math.max(0, Date.now() - lobby.createdAtMs);
     }
     return snap;
   }
@@ -277,12 +290,26 @@ export function createLobbyHandlers(
     } satisfies ServerMessage);
   }
 
+  function countHumans(lobby: Lobby): number {
+    let humans = 0;
+    for (const member of lobby.members.values()) {
+      if (!member.isBot) humans += 1;
+    }
+    return humans;
+  }
+
   function readyToStart(lobby: Lobby): boolean {
+    if (lobby.mode === 'public') {
+      if (lobby.phase !== 'lobby' && lobby.phase !== 'countdown' && lobby.phase !== 'ended') {
+        return false;
+      }
+      if (lobby.members.size >= lobby.settings.maxPlayers) {
+        return true;
+      }
+      return publicReadyToStart.has(lobby.code);
+    }
     if (lobby.members.size < lobby.minPlayersToStart) {
       return false;
-    }
-    if (lobby.mode === 'public' && (lobby.phase === 'lobby' || lobby.phase === 'countdown')) {
-      return true;
     }
     return [...lobby.members.values()].every((member) => member.ready);
   }
@@ -295,6 +322,132 @@ export function createLobbyHandlers(
     }
   }
 
+  function clearFillPlan(roomCode: string): void {
+    const plan = fillPlans.get(roomCode);
+    if (!plan) return;
+    if (plan.handle !== null) {
+      cancelCountdown(plan.handle);
+      plan.handle = null;
+    }
+    fillPlans.delete(roomCode);
+  }
+
+  function finishPublicWaitAndStart(lobby: Lobby, nowMs: number): void {
+    const openSlots = Math.max(0, lobby.settings.maxPlayers - lobby.members.size);
+    const botsToAdd = openSlots > 0 ? Math.floor(randomFn() * (openSlots + 1)) : 0;
+    for (let i = 0; i < botsToAdd; i += 1) {
+      if ('error' in service.addBot(lobby, nowMs)) break;
+    }
+    publicReadyToStart.add(lobby.code);
+    clearFillPlan(lobby.code);
+    for (const m of lobby.members.values()) {
+      m.ready = true;
+    }
+    evaluateCountdown(lobby);
+    broadcastRoomState(lobby.code, true);
+  }
+
+  function ensureStealthFillPlan(lobby: Lobby, nowMs: number): void {
+    if (!matchOptions || lobby.mode !== 'public' || lobby.phase !== 'lobby') {
+      clearFillPlan(lobby.code);
+      return;
+    }
+
+    if (lobby.members.size >= lobby.settings.maxPlayers) {
+      clearFillPlan(lobby.code);
+      evaluateCountdown(lobby);
+      return;
+    }
+
+    const humanCount = countHumans(lobby);
+    const existing = fillPlans.get(lobby.code);
+
+    if (humanCount >= 3) {
+      if (lobby.reachedThreeHumansAtMs === null) {
+        lobby.reachedThreeHumansAtMs = nowMs;
+      }
+      const elapsedSinceThree = Math.max(0, nowMs - lobby.reachedThreeHumansAtMs);
+      if (elapsedSinceThree >= MATCHMAKING_THREE_PLAYER_WAIT_MS) {
+        finishPublicWaitAndStart(lobby, nowMs);
+        return;
+      }
+      if (existing?.mode === 'three-wait' && existing.handle !== null) {
+        return;
+      }
+      clearFillPlan(lobby.code);
+      const plan: StealthFillPlan = { mode: 'three-wait', handle: null };
+      fillPlans.set(lobby.code, plan);
+      const delayMs = Math.max(100, MATCHMAKING_THREE_PLAYER_WAIT_MS - elapsedSinceThree);
+      plan.handle = scheduleCountdown(() => {
+        onStealthFillTick(lobby.code);
+      }, delayMs);
+      return;
+    }
+
+    // Less than 3 real players: reset 3-player wait timer and add 1 bot every minute.
+    lobby.reachedThreeHumansAtMs = null;
+    publicReadyToStart.delete(lobby.code);
+
+    if (existing?.mode === 'bot-interval' && existing.handle !== null) {
+      return;
+    }
+    clearFillPlan(lobby.code);
+    const plan: StealthFillPlan = { mode: 'bot-interval', handle: null };
+    fillPlans.set(lobby.code, plan);
+    plan.handle = scheduleCountdown(() => {
+      onStealthFillTick(lobby.code);
+    }, MATCHMAKING_BOT_INTERVAL_MS);
+  }
+
+  function onStealthFillTick(roomCode: string): void {
+    const plan = fillPlans.get(roomCode);
+    if (plan) {
+      plan.handle = null;
+    }
+
+    const lobby = service.findLobby(roomCode);
+    if (!lobby || lobby.mode !== 'public' || lobby.phase !== 'lobby') {
+      clearFillPlan(roomCode);
+      return;
+    }
+
+    const nowMs = Date.now();
+    if (lobby.members.size >= lobby.settings.maxPlayers) {
+      clearFillPlan(roomCode);
+      evaluateCountdown(lobby);
+      broadcastRoomState(roomCode, true);
+      return;
+    }
+
+    const humanCount = countHumans(lobby);
+    if (humanCount >= 3) {
+      if (lobby.reachedThreeHumansAtMs === null) {
+        lobby.reachedThreeHumansAtMs = nowMs;
+      }
+      const elapsedSinceThree = Math.max(0, nowMs - lobby.reachedThreeHumansAtMs);
+      if (elapsedSinceThree >= MATCHMAKING_THREE_PLAYER_WAIT_MS) {
+        finishPublicWaitAndStart(lobby, nowMs);
+        return;
+      }
+      ensureStealthFillPlan(lobby, nowMs);
+      return;
+    }
+
+    // Fewer than 3 real players: add 1 bot every 1 minute.
+    lobby.reachedThreeHumansAtMs = null;
+    service.addBot(lobby, nowMs);
+    broadcastRoomState(roomCode, true);
+
+    if (lobby.members.size >= lobby.settings.maxPlayers) {
+      clearFillPlan(roomCode);
+      evaluateCountdown(lobby);
+      broadcastRoomState(roomCode, true);
+      return;
+    }
+
+    ensureStealthFillPlan(lobby, nowMs);
+  }
+
   function evaluateCountdown(lobby: Lobby): void {
     if (!matchOptions) return;
 
@@ -302,6 +455,9 @@ export function createLobbyHandlers(
       if (!readyToStart(lobby)) {
         clearCountdown(lobby.code);
         lobby.phase = 'lobby';
+        if (lobby.mode === 'public') {
+          ensureStealthFillPlan(lobby, Date.now());
+        }
       }
       return;
     }
@@ -323,12 +479,19 @@ export function createLobbyHandlers(
       return;
     }
 
-    if (lobby.phase !== 'lobby' || !readyToStart(lobby)) return;
+    if (lobby.phase !== 'lobby') return;
 
     if (lobby.mode === 'public') {
+      if (!readyToStart(lobby)) {
+        ensureStealthFillPlan(lobby, Date.now());
+        return;
+      }
+      clearFillPlan(lobby.code);
       for (const m of lobby.members.values()) {
         m.ready = true;
       }
+    } else if (!readyToStart(lobby)) {
+      return;
     }
 
     lobby.phase = 'countdown';
@@ -341,14 +504,21 @@ export function createLobbyHandlers(
 
   function startMatchForLobby(lobby: Lobby, nowMs: number): boolean {
     if (!matchOptions || matches.has(lobby.code)) return false;
+    clearFillPlan(lobby.code);
 
     const useDifficultyPool = matchOptions.dictionary.size > 500;
+    const matchDifficulty = lobby.settings.difficulty ?? 'standard';
     const nextSyllable = useDifficultyPool
       ? createGameSyllableSource(
-          syllablesForDifficulty(lobby.settings.syllableDifficulty),
+          resolveSyllablesForMatch(matchDifficulty, lobby.settings.syllableDifficulty),
           matchOptions.random ?? Math.random,
         )
       : matchOptions.nextSyllable;
+
+    const effectiveFuseSpeed =
+      matchDifficulty === 'random' && lobby.settings.fuseSpeed === 'standard'
+        ? 'random'
+        : lobby.settings.fuseSpeed;
 
     const match = createMatchService(lobby, {
       ...matchOptions,
@@ -359,9 +529,10 @@ export function createLobbyHandlers(
       timeoutDestination: lobby.settings.timeoutDestination,
       minWordLength: lobby.settings.minWordLength,
       wordLengthMode: lobby.settings.wordLengthMode,
-      fuseSpeed: lobby.settings.fuseSpeed,
+      fuseSpeed: effectiveFuseSpeed,
       wordConstraint: lobby.settings.wordConstraint,
       lifeRegainMode: lobby.settings.lifeRegainMode,
+      wrongWordPenalty: lobby.settings.wrongWordPenalty,
       onExplosion: (outcome) => broadcastExplosion(lobby.code, outcome),
       onForfeit: (playerId, nextHolderId) =>
         broadcastForfeit(lobby.code, playerId, nextHolderId),
@@ -488,6 +659,7 @@ export function createLobbyHandlers(
           message.avatarId,
           'private',
           Boolean(message.soloDefault),
+          message.avatarUrl,
         );
 
         for (let i = 0; i < (message.botCount ?? 0); i += 1) {
@@ -528,6 +700,7 @@ export function createLobbyHandlers(
             socket.id,
             nowMs,
             message.avatarId,
+            message.avatarUrl,
           );
           if ('error' in joined) {
             const created = service.createLobby(
@@ -536,6 +709,8 @@ export function createLobbyHandlers(
               nowMs,
               message.avatarId,
               'public',
+              false,
+              message.avatarUrl,
             );
             lobby = created.lobby;
             memberId = created.member.id;
@@ -552,6 +727,8 @@ export function createLobbyHandlers(
             nowMs,
             message.avatarId,
             'public',
+            false,
+            message.avatarUrl,
           );
           lobby = created.lobby;
           memberId = created.member.id;
@@ -613,6 +790,7 @@ export function createLobbyHandlers(
           socket.id,
           nowMs,
           message.avatarId,
+          message.avatarUrl,
         );
         if ('error' in result) {
           socket.emit(
@@ -699,7 +877,7 @@ export function createLobbyHandlers(
 
         const { lobby, member } = binding;
 
-        if (member.id !== lobby.hostId) {
+        if (lobby.mode === 'public' || member.id !== lobby.hostId) {
           socket.emit(MESSAGE_EVENT, errorMessage('not-host'));
           return;
         }
@@ -735,7 +913,7 @@ export function createLobbyHandlers(
         }
 
         const { lobby, member } = binding;
-        if (member.id !== lobby.hostId) {
+        if (lobby.mode === 'public' || member.id !== lobby.hostId) {
           socket.emit(MESSAGE_EVENT, errorMessage('not-host'));
           return;
         }
@@ -765,7 +943,7 @@ export function createLobbyHandlers(
         }
 
         const { lobby, member } = binding;
-        if (member.id !== lobby.hostId) {
+        if (lobby.mode === 'public' || member.id !== lobby.hostId) {
           socket.emit(MESSAGE_EVENT, errorMessage('not-host'));
           return;
         }
@@ -790,7 +968,7 @@ export function createLobbyHandlers(
         }
 
         const { lobby, member } = binding;
-        if (member.id !== lobby.hostId) {
+        if (lobby.mode === 'public' || member.id !== lobby.hostId) {
           socket.emit(MESSAGE_EVENT, errorMessage('not-host'));
           return;
         }
@@ -815,7 +993,7 @@ export function createLobbyHandlers(
         }
 
         const { lobby, member } = binding;
-        if (member.id !== lobby.hostId) {
+        if (lobby.mode === 'public' || member.id !== lobby.hostId) {
           socket.emit(MESSAGE_EVENT, errorMessage('not-host'));
           return;
         }
@@ -835,9 +1013,12 @@ export function createLobbyHandlers(
             minWordLength: message.minWordLength,
             wordLengthMode: message.wordLengthMode ?? lobby.settings.wordLengthMode ?? 'fixed',
             fuseSpeed: message.fuseSpeed,
+            difficulty: message.difficulty ?? lobby.settings.difficulty ?? 'standard',
             syllableDifficulty: message.syllableDifficulty,
             wordConstraint: message.wordConstraint,
             lifeRegainMode: message.lifeRegainMode ?? lobby.settings.lifeRegainMode ?? 'off',
+            wrongWordPenalty:
+              message.wrongWordPenalty ?? lobby.settings.wrongWordPenalty ?? 'retry',
             allowLateJoin: message.allowLateJoin,
           },
           nowMs,
@@ -876,12 +1057,12 @@ export function createLobbyHandlers(
         }
 
         const { lobby, member } = binding;
-        if (member.id !== lobby.hostId) {
+        if (lobby.mode === 'public' || member.id !== lobby.hostId) {
           socket.emit(MESSAGE_EVENT, errorMessage('not-host'));
           return;
         }
-        if (lobby.phase !== 'ended') {
-          socket.emit(MESSAGE_EVENT, errorMessage('malformed-message'));
+        if (lobby.phase === 'lobby') {
+          broadcastRoomState(lobby.code, true);
           return;
         }
 
@@ -913,6 +1094,9 @@ export function createLobbyHandlers(
         member.nickname = nickname;
         if (message.avatarId !== undefined) {
           member.avatarId = message.avatarId;
+        }
+        if (message.avatarUrl !== undefined) {
+          member.avatarUrl = message.avatarUrl;
         }
         service.touch(lobby, nowMs);
         broadcastRoomState(lobby.code, true);
@@ -976,6 +1160,9 @@ export function createLobbyHandlers(
               } else {
                 socket.emit(MESSAGE_EVENT, payload);
               }
+              if (outcome.explosion || outcome.passedToId) {
+                broadcastRoomState(lobby.code);
+              }
               return;
             }
             socket.emit(MESSAGE_EVENT, {
@@ -984,6 +1171,9 @@ export function createLobbyHandlers(
               reason: outcome.reason,
               ...(outcome.detail ? { detail: outcome.detail } : {}),
             } satisfies ServerMessage);
+            if (outcome.explosion || outcome.passedToId) {
+              broadcastRoomState(lobby.code);
+            }
             return;
           }
           case 'not-holder':
@@ -1042,6 +1232,9 @@ export function createLobbyHandlers(
     }
 
     matches.get(binding.lobby.code)?.markDisconnected(binding.member.id, nowMs);
+    if (binding.lobby.mode === 'public' && (binding.lobby.phase === 'lobby' || binding.lobby.phase === 'countdown')) {
+      evaluateCountdown(binding.lobby);
+    }
     broadcastPresence(binding.lobby.code, binding.member.id, false);
     broadcastRoomState(binding.lobby.code, true);
 
@@ -1124,6 +1317,8 @@ export function createLobbyHandlers(
 
   function disposeMatch(roomCode: string): void {
     clearCountdown(roomCode);
+    clearFillPlan(roomCode);
+    publicReadyToStart.delete(roomCode);
     matches.get(roomCode)?.dispose();
     matches.delete(roomCode);
   }
@@ -1134,6 +1329,13 @@ export function createLobbyHandlers(
       cancelCountdown(handle);
     }
     countdowns.clear();
+    for (const plan of fillPlans.values()) {
+      if (plan.handle !== null) {
+        cancelCountdown(plan.handle);
+      }
+    }
+    fillPlans.clear();
+    publicReadyToStart.clear();
     for (const match of matches.values()) {
       match.dispose();
     }

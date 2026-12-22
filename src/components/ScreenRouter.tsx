@@ -24,18 +24,28 @@ import {
   storeSession,
   storeStoredPrefs,
 } from '../lib/socket.js';
-import { loadStoredAvatarId, storeAvatarId } from '../lib/avatars.js';
+import {
+  CUSTOM_AVATAR_EVENT,
+  loadAvatarSourceMode,
+  loadCustomAvatarDataUrl,
+  loadStoredAvatarId,
+  sanitizeAvatarUrl,
+  storeAvatarId,
+} from '../lib/avatars.js';
 import {
   ensureUserProfile,
+  isAdminUser,
   recordMatchScore,
   saveUserProfileDetails,
+  signOutUser,
+  subscribeAdminFeedback,
   subscribeAuth,
   syncGuestMatchesToProfile,
   updateAccountDisplayName,
+  type FeedbackDoc,
   type UserProfileDoc,
 } from '../lib/firebase.js';
 import { claimServerUsername, pickDefaultNickname } from '../lib/usernameCheck.js';
-import { isSoundMuted, setSoundMuted } from '../lib/sounds.js';
 import {
   navigateTo,
   onNativeRouteChange,
@@ -45,6 +55,7 @@ import {
 } from '../lib/router.js';
 import {
   getTheme,
+  setLightMode,
   setTheme,
   type AppThemeId,
 } from '../lib/light-mode.js';
@@ -63,25 +74,34 @@ import {
 } from '../lib/social.js';
 import {
   buildNotificationItems,
+  describeSocketError,
+  getPushedNotifications,
   loadReadNotificationIds,
+  pushNotification,
   saveReadNotificationIds,
+  subscribePushedNotifications,
 } from '../lib/notifications.js';
 import type { UserGameHistoryEntry } from '../lib/cookies.js';
 import {
   clearMatchHistoryForUser,
   findMatchArchive,
+  loadMatchArchiveFromDb,
+  loadMatchHistoryFromDb,
   loadMatchHistoryList,
   markArchivesSyncedToProfile,
   mergeGuestMatchesForSignedInUser,
   recordCompletedMatchArchive,
+  type MatchArchiveEntry,
 } from '../lib/matchArchive.js';
 import { Header } from './Header.js';
+import { AuthModal, type AuthModalMode } from './AuthModal.js';
 import { SettingsPopup } from './SettingsPopup.js';
 import { EditUsernameModal } from './EditUsernameModal.js';
 import { PlayerProfileModal, type ProfileModalTarget } from './PlayerProfileModal.js';
 import { LobbyScreen } from './LobbyScreen.js';
 import { GameScreen, type MatchCompleteReport } from './GameScreen.js';
 import { LandingScreen } from './screens/LandingScreen.js';
+import { UsernameGateScreen } from './screens/UsernameGateScreen.js';
 import { MenuScreen, type MenuIntent } from './screens/MenuScreen.js';
 import { MatchmakingScreen } from './screens/MatchmakingScreen.js';
 import { ProfileScreen } from './screens/ProfileScreen.js';
@@ -90,6 +110,7 @@ import { GuideScreen } from './screens/GuideScreen.js';
 
 type NavScreen =
   | 'landing'
+  | 'username'
   | 'menu'
   | 'matchmaking'
   | 'lobby'
@@ -111,11 +132,19 @@ export function ScreenRouter() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [profileInitialSubView, setProfileInitialSubView] = useState<
+    'overview' | 'feedback' | 'admin' | undefined
+  >(undefined);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<AuthModalMode>('signup');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [replayArchiveId, setReplayArchiveId] = useState<string | null>(null);
+  const [loadedReplayArchive, setLoadedReplayArchive] = useState<MatchArchiveEntry | null>(null);
   const [replayReturnTo, setReplayReturnTo] = useState<'history' | 'profile'>('history');
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfileDoc | null>(null);
+  const [adminFeedbackItems, setAdminFeedbackItems] = useState<FeedbackDoc[]>([]);
+  const seenFeedbackIdsRef = useRef<Set<string> | null>(null);
   const [socialState, setSocialState] = useState<SocialState>({
     friends: [],
     incomingRequests: [],
@@ -127,6 +156,8 @@ export function ScreenRouter() {
   const [readNotifIds, setReadNotifIds] = useState<Set<string>>(() =>
     loadReadNotificationIds(null),
   );
+  const [pushedNotifs, setPushedNotifs] = useState(() => getPushedNotifications());
+  useEffect(() => subscribePushedNotifications(setPushedNotifs), []);
   const [userGameHistory, setUserGameHistory] = useState<UserGameHistoryEntry[]>(() =>
     loadMatchHistoryList(null),
   );
@@ -138,9 +169,15 @@ export function ScreenRouter() {
     return generated;
   });
   const [avatarId, setAvatarId] = useState(() => loadStoredAvatarId());
-  const [muted, setMuted] = useState(() => isSoundMuted());
+  const [avatarRev, setAvatarRev] = useState(0);
+  useEffect(() => {
+    const onAvatarChange = () => setAvatarRev((n) => n + 1);
+    window.addEventListener(CUSTOM_AVATAR_EVENT, onAvatarChange);
+    return () => window.removeEventListener(CUSTOM_AVATAR_EVENT, onAvatarChange);
+  }, []);
   const [themeId, setThemeId] = useState<AppThemeId>(() => getTheme());
   const lightMode = themeId === 'light';
+  const [arenaCenterX, setArenaCenterX] = useState<number | null>(null);
   const [hasStoredSession, setHasStoredSession] = useState(() => loadStoredSession() !== null);
   const [inviteCode] = useState(() => {
     if (typeof window === 'undefined') return '';
@@ -152,9 +189,11 @@ export function ScreenRouter() {
   const prevNavRef = useRef<NavScreen>('landing');
   const nicknameRef = useRef(nickname);
   const avatarIdRef = useRef(avatarId);
+  const authPhotoUrlRef = useRef<string | undefined>(undefined);
   const authUidRef = useRef<string | null>(null);
   const syncingCloudIdsRef = useRef<Set<string>>(new Set());
   const pendingRejoinRef = useRef<string | null>(null);
+  const pendingMenuIntentRef = useRef<MenuIntent | null>(null);
   const pendingLobbyInviteRef = useRef<{ targetUid: string; targetName: string } | null>(null);
 
   useEffect(() => {
@@ -164,6 +203,24 @@ export function ScreenRouter() {
   useEffect(() => {
     avatarIdRef.current = avatarId;
   }, [avatarId]);
+
+  const getSocketAvatarUrl = useCallback((): string | undefined => {
+    const mode = loadAvatarSourceMode(authUser?.uid);
+    if (mode !== 'google') return undefined;
+    return sanitizeAvatarUrl(authUser?.photoURL);
+  }, [authUser?.uid, authUser?.photoURL]);
+
+  const activeAvatarUrl = (() => {
+    void avatarRev;
+    const mode = loadAvatarSourceMode(authUser?.uid);
+    if (mode === 'catalog') return null;
+    if (mode === 'custom') return loadCustomAvatarDataUrl(authUser?.uid) ?? null;
+    return sanitizeAvatarUrl(authUser?.photoURL) ?? null;
+  })();
+
+  useEffect(() => {
+    authPhotoUrlRef.current = getSocketAvatarUrl();
+  }, [getSocketAvatarUrl, avatarRev]);
 
   useEffect(() => {
     authUidRef.current = authUser?.uid ?? null;
@@ -250,6 +307,12 @@ export function ScreenRouter() {
             }
           }
         }
+        try {
+          await loadMatchHistoryFromDb(user.uid);
+          setUserGameHistory(loadMatchHistoryList(user.uid));
+        } catch (historyError) {
+          console.error('Failed to load Firestore match history:', historyError);
+        }
       } catch (error) {
         console.error('Failed to sync user profile:', error);
       } finally {
@@ -277,10 +340,64 @@ export function ScreenRouter() {
     );
   }, [authUser?.uid, authUser?.emailVerified]);
 
-  const pathScreen: NavScreen =
-    route.screen === 'menu' || route.screen === 'landing'
+  const isAdmin = isAdminUser(authUser);
+
+  useEffect(() => {
+    if (!isAdmin) {
+      seenFeedbackIdsRef.current = null;
+      return;
+    }
+    return subscribeAdminFeedback((items) => {
+      setAdminFeedbackItems(items);
+      const prevSeen = seenFeedbackIdsRef.current;
+      if (prevSeen === null) {
+        seenFeedbackIdsRef.current = new Set(items.map((item) => item.id));
+        return;
+      }
+      for (const item of items) {
+        if (!prevSeen.has(item.id) && item.status === 'open') {
+          prevSeen.add(item.id);
+          const catLabel = item.category.charAt(0).toUpperCase() + item.category.slice(1);
+          pushNotification({
+            id: `feedback-toast:${item.id}`,
+            sender: 'system',
+            senderLabel: `Feedback · ${catLabel}`,
+            kind: 'admin-feedback',
+            tone: item.category === 'bug' ? 'warning' : 'info',
+            title: `New feedback from ${item.authorName}`,
+            detail:
+              item.message.length > 96
+                ? `${item.message.slice(0, 96).trimEnd()}…`
+                : item.message,
+          });
+        }
+      }
+    });
+  }, [isAdmin]);
+
+  useEffect(() => {
+    if (!replayArchiveId || !authUser) {
+      return;
+    }
+    let cancelled = false;
+    void loadMatchArchiveFromDb(authUser.uid, replayArchiveId)
+      .then((entry) => {
+        if (!cancelled) setLoadedReplayArchive(entry);
+      })
+      .catch((error) => {
+        console.error('Failed to load match replay from Firestore:', error);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [replayArchiveId, authUser]);
+
+  const rawPathScreen: NavScreen =
+    route.screen === 'menu' || route.screen === 'username' || route.screen === 'landing'
       ? route.screen
       : 'landing';
+  const pathScreen: NavScreen =
+    authUser && rawPathScreen === 'username' ? 'menu' : rawPathScreen;
 
   const isPublicSearching =
     snapshot !== null &&
@@ -307,6 +424,55 @@ export function ScreenRouter() {
       send(socket, { v: PROTOCOL_VERSION, type: 'list-sessions' });
       if (nicknameRef.current.trim().length >= 2) {
         void claimServerUsername(nicknameRef.current);
+      }
+      const pendingIntent = pendingMenuIntentRef.current;
+      if (pendingIntent) {
+        pendingMenuIntentRef.current = null;
+        const safeName = nicknameRef.current.trim() || 'Player';
+        const curAvatar = avatarIdRef.current;
+        const curAvatarUrl = authPhotoUrlRef.current;
+        const avatarUrlField = curAvatarUrl ? { avatarUrl: curAvatarUrl } : {};
+        switch (pendingIntent.kind) {
+          case 'quick-play':
+            send(socket, {
+              v: PROTOCOL_VERSION,
+              type: 'quick-play',
+              nickname: safeName,
+              avatarId: curAvatar,
+              ...avatarUrlField,
+            });
+            break;
+          case 'create':
+            send(socket, {
+              v: PROTOCOL_VERSION,
+              type: 'create-room',
+              nickname: safeName,
+              avatarId: curAvatar,
+              ...avatarUrlField,
+            });
+            break;
+          case 'custom':
+            send(socket, {
+              v: PROTOCOL_VERSION,
+              type: 'create-room',
+              nickname: safeName,
+              soloDefault: true,
+              avatarId: curAvatar,
+              ...avatarUrlField,
+            });
+            break;
+          case 'join':
+            send(socket, {
+              v: PROTOCOL_VERSION,
+              type: 'join-room',
+              roomCode: pendingIntent.roomCode.trim().toUpperCase(),
+              nickname: safeName,
+              avatarId: curAvatar,
+              ...avatarUrlField,
+            });
+            break;
+        }
+        return;
       }
       const stored = loadStoredSession();
       if (stored) {
@@ -380,18 +546,31 @@ export function ScreenRouter() {
               pendingRejoinRef.current = null;
               clearRejoinSession(fallbackRoom);
               const safeName = nicknameRef.current.trim() || 'Player';
+              const curAvatarUrl = authPhotoUrlRef.current;
               send(socket, {
                 v: PROTOCOL_VERSION,
                 type: 'join-room',
                 roomCode: fallbackRoom,
                 nickname: safeName,
                 avatarId: avatarIdRef.current,
+                ...(curAvatarUrl ? { avatarUrl: curAvatarUrl } : {}),
               });
               break;
             }
           }
           pendingRejoinRef.current = null;
           setLastError(message.code);
+          {
+            const desc = describeSocketError(message.code);
+            pushNotification({
+              sender: 'system',
+              senderLabel: 'System',
+              kind: 'error',
+              tone: 'error',
+              title: desc.title,
+              detail: desc.detail,
+            });
+          }
           break;
         }
         case 'word-accepted':
@@ -446,6 +625,7 @@ export function ScreenRouter() {
       const awayFromRoom =
         screen === null ||
         screen === 'landing' ||
+        screen === 'username' ||
         screen === 'menu';
       if (awayFromRoom) setConfirmLeaveOpen(true);
     });
@@ -491,26 +671,27 @@ export function ScreenRouter() {
     send(socket, message);
   }
 
-  function toggleSound() {
-    const next = !muted;
-    setMuted(next);
-    setSoundMuted(next);
-  }
-
   function handleSelectTheme(nextTheme: AppThemeId) {
     setThemeId(nextTheme);
     setTheme(nextTheme);
+  }
+
+  function handleToggleTheme() {
+    setLightMode(!lightMode);
+    setThemeId(getTheme());
   }
 
   function handleSelectAvatar(nextAvatarId: string) {
     setAvatarId(nextAvatarId);
     storeAvatarId(nextAvatarId);
     if (snapshot && snapshot.phase !== 'running') {
+      const curAvatarUrl = getSocketAvatarUrl();
       emit({
         v: PROTOCOL_VERSION,
         type: 'update-nickname',
         nickname: nicknameRef.current || 'Player',
         avatarId: nextAvatarId,
+        ...(curAvatarUrl ? { avatarUrl: curAvatarUrl } : {}),
       });
     }
     if (authUser && authUser.emailVerified) {
@@ -535,11 +716,13 @@ export function ScreenRouter() {
       storeAvatarId(nextAvatarId);
     }
     if (snapshot && snapshot.phase !== 'running') {
+      const curAvatarUrl = getSocketAvatarUrl();
       emit({
         v: PROTOCOL_VERSION,
         type: 'update-nickname',
         nickname: nextNickname,
         ...(nextAvatarId ? { avatarId: nextAvatarId } : {}),
+        ...(curAvatarUrl ? { avatarUrl: curAvatarUrl } : {}),
       });
     }
   }
@@ -562,12 +745,18 @@ export function ScreenRouter() {
       if (settings.wordLengthMode && settings.wordLengthMode !== 'fixed') {
         ruleParts.push(settings.wordLengthMode);
       }
+      if (settings.difficulty && settings.difficulty !== 'standard') {
+        ruleParts.push(`${settings.difficulty} diff`);
+      }
       if (settings.syllableDifficulty !== 'standard') {
         ruleParts.push(`${settings.syllableDifficulty} syl`);
       }
       if (settings.wordConstraint !== 'none') ruleParts.push(settings.wordConstraint);
       if (settings.lifeRegainMode && settings.lifeRegainMode !== 'off') {
         ruleParts.push('life-regain');
+      }
+      if (settings.wrongWordPenalty && settings.wrongWordPenalty !== 'retry') {
+        ruleParts.push(settings.wrongWordPenalty);
       }
 
       const orderedStandings = [...s.players]
@@ -664,6 +853,9 @@ export function ScreenRouter() {
     setGuideOpen(false);
     setHistoryOpen(false);
     setReplayArchiveId(null);
+    if (snapshot?.roomCode) {
+      clearRejoinSession(snapshot.roomCode);
+    }
     emit({ v: PROTOCOL_VERSION, type: 'leave-room' });
     clearStoredSession();
     setHasStoredSession(false);
@@ -679,13 +871,23 @@ export function ScreenRouter() {
     setHistoryOpen(false);
     setInMatchGuardOpen(false);
     setReplayArchiveId(null);
+    const isCurrentHost = Boolean(
+      snapshot && myPlayerId && snapshot.players.find((p) => p.id === myPlayerId)?.isHost,
+    );
+    if (isCurrentHost) {
+      emit({ v: PROTOCOL_VERSION, type: 'return-to-lobby' });
+      return;
+    }
+    if (snapshot?.roomCode) {
+      clearRejoinSession(snapshot.roomCode);
+    }
     emit({ v: PROTOCOL_VERSION, type: 'leave-match' });
     clearStoredSession();
     setHasStoredSession(false);
     setLastEvent(null);
     setSnapshot(null);
     setMyPlayerId(null);
-    navigateTo('landing');
+    navigateTo('menu');
   }
 
   function handleRejoinSession(targetRoomCode: string) {
@@ -698,7 +900,16 @@ export function ScreenRouter() {
     if (snapshot && snapshot.roomCode === normalized) {
       return;
     }
+    const socket = socketRef.current;
+    if (!socket || !socket.connected) {
+      pendingMenuIntentRef.current = { kind: 'join', roomCode: normalized };
+      socket?.connect();
+      return;
+    }
     if (snapshot) {
+      if (snapshot.roomCode) {
+        clearRejoinSession(snapshot.roomCode);
+      }
       emit({ v: PROTOCOL_VERSION, type: 'leave-room' });
       clearStoredSession();
       setHasStoredSession(false);
@@ -722,12 +933,14 @@ export function ScreenRouter() {
       return;
     }
     pendingRejoinRef.current = null;
+    const myAvatarUrl = getSocketAvatarUrl();
     emit({
       v: PROTOCOL_VERSION,
       type: 'join-room',
       roomCode: normalized,
       nickname: safeName,
       avatarId,
+      ...(myAvatarUrl ? { avatarUrl: myAvatarUrl } : {}),
     });
   }
 
@@ -737,12 +950,33 @@ export function ScreenRouter() {
     setHistoryOpen(false);
     setProfileOpen(false);
     setReplayArchiveId(null);
+    const socket = socketRef.current;
+    if (!socket || !socket.connected) {
+      pendingMenuIntentRef.current = intent;
+      socket?.connect();
+      return;
+    }
+    pendingMenuIntentRef.current = null;
+    const myAvatarUrl = getSocketAvatarUrl();
+    const avatarUrlField = myAvatarUrl ? { avatarUrl: myAvatarUrl } : {};
     switch (intent.kind) {
       case 'quick-play':
-        emit({ v: PROTOCOL_VERSION, type: 'quick-play', nickname: safeName, avatarId });
+        emit({
+          v: PROTOCOL_VERSION,
+          type: 'quick-play',
+          nickname: safeName,
+          avatarId,
+          ...avatarUrlField,
+        });
         break;
       case 'create':
-        emit({ v: PROTOCOL_VERSION, type: 'create-room', nickname: safeName, avatarId });
+        emit({
+          v: PROTOCOL_VERSION,
+          type: 'create-room',
+          nickname: safeName,
+          avatarId,
+          ...avatarUrlField,
+        });
         break;
       case 'join':
         handleRejoinSession(intent.roomCode);
@@ -754,60 +988,154 @@ export function ScreenRouter() {
           nickname: safeName,
           soloDefault: true,
           avatarId,
+          ...avatarUrlField,
         });
         break;
     }
   }
 
+  function openAuthModal(mode: AuthModalMode = 'signup') {
+    setAuthModalMode(mode);
+    setAuthModalOpen(true);
+  }
+
   async function handleInviteToLobby(targetUid: string, targetName: string) {
+    if (!authUser) {
+      openAuthModal('signup');
+      return;
+    }
     if (snapshot?.roomCode) {
-      await sendLobbyInvite({
-        myUid: authUser?.uid ?? null,
-        myName: nickname || authUser?.displayName || 'Player',
-        myAvatarId: avatarId,
-        targetUid,
-        targetName,
-        roomCode: snapshot.roomCode,
-        modeLabel: snapshot.roomMode === 'public' ? 'Random Room' : 'Private Lobby',
-      });
-      await refreshSocialState();
+      try {
+        await sendLobbyInvite({
+          myUid: authUser.uid,
+          myName: nickname || authUser.displayName || 'Player',
+          myAvatarId: avatarId,
+          targetUid,
+          targetName,
+          roomCode: snapshot.roomCode,
+          modeLabel: snapshot.roomMode === 'public' ? 'Random Room' : 'Private Lobby',
+        });
+        pushNotification({
+          sender: 'friends',
+          senderLabel: targetName || 'Friends',
+          kind: 'message',
+          tone: 'success',
+          title: `Invite sent to ${targetName}`,
+          detail: `Room #${snapshot.roomCode}`,
+        });
+        await refreshSocialState();
+      } catch (err) {
+        pushNotification({
+          sender: 'friends',
+          senderLabel: 'Friends',
+          kind: 'error',
+          tone: 'error',
+          title: 'Could not send invite',
+          detail: err instanceof Error ? err.message : 'Please try again.',
+        });
+      }
       return;
     }
 
     pendingLobbyInviteRef.current = { targetUid, targetName };
     const safeName = nickname.trim() || 'Player';
+    const myAvatarUrl = getSocketAvatarUrl();
     emit({
       v: PROTOCOL_VERSION,
       type: 'create-room',
       nickname: safeName,
       avatarId,
+      ...(myAvatarUrl ? { avatarUrl: myAvatarUrl } : {}),
     });
   }
 
   async function handleAcceptLobbyInvite(invite: LobbyInviteItem) {
-    await respondToLobbyInvite(invite, 'accepted');
-    await refreshSocialState();
-    handleRejoinSession(invite.roomCode);
+    if (!authUser) {
+      openAuthModal('signin');
+      return;
+    }
+    try {
+      await respondToLobbyInvite(invite, 'accepted');
+      await refreshSocialState();
+      handleRejoinSession(invite.roomCode);
+    } catch (err) {
+      pushNotification({
+        sender: 'friends',
+        senderLabel: invite.fromName || 'Friends',
+        kind: 'error',
+        tone: 'error',
+        title: 'Could not accept invite',
+        detail: err instanceof Error ? err.message : 'Please try again.',
+      });
+    }
   }
 
   async function handleDeclineLobbyInvite(invite: LobbyInviteItem) {
-    await respondToLobbyInvite(invite, 'declined');
-    await refreshSocialState();
+    if (!authUser) return;
+    try {
+      await respondToLobbyInvite(invite, 'declined');
+      await refreshSocialState();
+    } catch (err) {
+      pushNotification({
+        sender: 'friends',
+        senderLabel: invite.fromName || 'Friends',
+        kind: 'error',
+        tone: 'error',
+        title: 'Could not decline invite',
+        detail: err instanceof Error ? err.message : 'Please try again.',
+      });
+    }
   }
 
   async function handleAcceptFriendRequest(request: FriendRequestItem) {
-    await acceptFriendRequest({
-      myUid: authUser?.uid ?? null,
-      myName: nickname || authUser?.displayName || 'Player',
-      myAvatarId: avatarId,
-      request,
-    });
-    await refreshSocialState();
+    if (!authUser) {
+      openAuthModal('signin');
+      return;
+    }
+    try {
+      await acceptFriendRequest({
+        myUid: authUser.uid,
+        myName: nickname || authUser.displayName || 'Player',
+        myAvatarId: avatarId,
+        request,
+      });
+      pushNotification({
+        sender: 'friends',
+        senderLabel: request.fromName || 'Friends',
+        kind: 'message',
+        tone: 'success',
+        title: `${request.fromName} is now your friend`,
+        detail: 'You can now invite them directly to lobbies.',
+        avatarId: request.fromAvatarId,
+      });
+      await refreshSocialState();
+    } catch (err) {
+      pushNotification({
+        sender: 'friends',
+        senderLabel: request.fromName || 'Friends',
+        kind: 'error',
+        tone: 'error',
+        title: 'Could not accept friend request',
+        detail: err instanceof Error ? err.message : 'Please try again.',
+      });
+    }
   }
 
   async function handleDeclineFriendRequest(request: FriendRequestItem) {
-    await declineOrCancelFriendRequest(authUser?.uid ?? null, request);
-    await refreshSocialState();
+    if (!authUser) return;
+    try {
+      await declineOrCancelFriendRequest(authUser.uid, request);
+      await refreshSocialState();
+    } catch (err) {
+      pushNotification({
+        sender: 'friends',
+        senderLabel: request.fromName || 'Friends',
+        kind: 'error',
+        tone: 'error',
+        title: 'Could not decline friend request',
+        detail: err instanceof Error ? err.message : 'Please try again.',
+      });
+    }
   }
 
   const inActiveMatch = Boolean(snapshot && snapshot.phase === 'running');
@@ -836,8 +1164,19 @@ export function ScreenRouter() {
     !inActiveMatch &&
     !showingGuide &&
     (historyOpen || (!snapshot && !profileOpen && route.screen === 'history'));
-  const showingProfile = !inActiveMatch && profileOpen;
-  const replayArchive = !inActiveMatch && replayArchiveId ? findMatchArchive(replayArchiveId) : null;
+  const showingProfile = !inActiveMatch && Boolean(authUser) && profileOpen;
+  const replayArchive =
+    !inActiveMatch && replayArchiveId
+      ? loadedReplayArchive?.id === replayArchiveId
+        ? loadedReplayArchive
+        : findMatchArchive(replayArchiveId)
+      : null;
+  const isHomepage =
+    !showingGuide &&
+    !showingProfile &&
+    !showingHistory &&
+    !replayArchive &&
+    effectiveNav === 'landing';
 
   let screen: ReactNode;
   if (showingGuide) {
@@ -888,7 +1227,11 @@ export function ScreenRouter() {
         onSelectAvatar={handleSelectAvatar}
         onNicknameUpdated={handleNicknameUpdated}
         onProfileReloaded={() => syncProfileForUser(authUser)}
-        onBack={() => setProfileOpen(false)}
+        initialSubView={profileInitialSubView}
+        onBack={() => {
+          setProfileInitialSubView(undefined);
+          setProfileOpen(false);
+        }}
       />
     );
   } else if (showingHistory) {
@@ -935,7 +1278,6 @@ export function ScreenRouter() {
           }
         }}
         lightMode={lightMode}
-        muted={muted}
         lastError={null}
         lastEvent={null}
         onSetReady={() => {}}
@@ -961,13 +1303,31 @@ export function ScreenRouter() {
           <LandingScreen
             hasStoredSession={hasStoredSession}
             inviteCode={inviteCode}
-            onPlay={() => navigateTo('menu')}
+            user={authUser}
+            displayName={nickname || authUser?.displayName || 'Player'}
+            onRequestSignIn={() => openAuthModal('signup')}
+            onPlay={() => navigateTo(authUser ? 'menu' : 'username')}
             onOpenGuide={() => {
               setProfileOpen(false);
               setHistoryOpen(false);
               setReplayArchiveId(null);
               setGuideOpen(true);
             }}
+          />
+        );
+        break;
+      case 'username':
+        screen = (
+          <UsernameGateScreen
+            initialNickname={nickname}
+            initialAvatarId={avatarId}
+            uid={authUser?.uid ?? null}
+            connected={connected}
+            onConfirm={async (nextName, nextAvatarId) => {
+              await handleSaveIdentityModal(nextName, nextAvatarId);
+              navigateTo('menu');
+            }}
+            onBack={() => navigateTo('landing')}
           />
         );
         break;
@@ -978,24 +1338,42 @@ export function ScreenRouter() {
             connected={connected}
             joinedRoomCodes={joinedRoomCodes}
             socialBadgeCount={
-              socialState.incomingRequests.length + socialState.incomingInvites.length
+              authUser
+                ? socialState.incomingRequests.length + socialState.incomingInvites.length
+                : 0
             }
+            isSignedIn={Boolean(authUser)}
             onChoose={handleMenuChoose}
-            onBack={() => navigateTo('landing')}
+            onBack={() => navigateTo(authUser ? 'landing' : 'username')}
             onOpenHistory={() => {
               setReplayArchiveId(null);
               setHistoryOpen(true);
               emit({ v: PROTOCOL_VERSION, type: 'list-sessions' });
             }}
             onOpenProfile={() => {
+              if (!authUser) {
+                openAuthModal('signup');
+                return;
+              }
               setReplayArchiveId(null);
               setHistoryOpen(false);
               setGuideOpen(false);
               setProfileOpen(true);
             }}
+            onSignIn={() => openAuthModal('signup')}
             lastError={lastError}
             initialRoomCode={inviteCode}
             sessions={sessions}
+            matchHistory={userGameHistory}
+            friends={socialState.friends}
+            social={socialState}
+            myUid={authUser?.uid ?? null}
+            myName={nickname || authUser?.displayName || 'Player'}
+            myAvatarId={avatarId}
+            onRefreshSocial={() => refreshSocialState()}
+            onInviteToLobby={handleInviteToLobby}
+            onRequestSignIn={() => openAuthModal('signup')}
+            onInspectFriend={(target) => setInspectTarget(target)}
           />
         );
         break;
@@ -1007,10 +1385,12 @@ export function ScreenRouter() {
             myUid={authUser?.uid ?? null}
             myName={nickname || authUser?.displayName || 'Player'}
             myAvatarId={avatarId}
+            isSignedIn={Boolean(authUser)}
             social={socialState}
             onRefreshSocial={() => refreshSocialState()}
             onInviteToLobby={handleInviteToLobby}
             onInspectPlayer={(target) => setInspectTarget(target)}
+            onRequestSignIn={() => openAuthModal('signup')}
             onLeave={handleLeaveRoom}
           />
         ) : null;
@@ -1026,18 +1406,27 @@ export function ScreenRouter() {
               void claimServerUsername(next, nickname);
               setNickname(next);
               storeStoredPrefs({ nickname: next });
-              emit({ v: PROTOCOL_VERSION, type: 'create-room', nickname: next, avatarId });
+              const myAvatarUrl = getSocketAvatarUrl();
+              emit({
+                v: PROTOCOL_VERSION,
+                type: 'create-room',
+                nickname: next,
+                avatarId,
+                ...(myAvatarUrl ? { avatarUrl: myAvatarUrl } : {}),
+              });
             }}
             onJoin={(roomCode, next) => {
               void claimServerUsername(next, nickname);
               setNickname(next);
               storeStoredPrefs({ roomCode, nickname: next });
+              const myAvatarUrl = getSocketAvatarUrl();
               emit({
                 v: PROTOCOL_VERSION,
                 type: 'join-room',
                 roomCode,
                 nickname: next,
                 avatarId,
+                ...(myAvatarUrl ? { avatarUrl: myAvatarUrl } : {}),
               });
             }}
             onSetReady={(ready) => emit({ v: PROTOCOL_VERSION, type: 'set-ready', ready })}
@@ -1062,9 +1451,11 @@ export function ScreenRouter() {
             onInspectPlayer={(target) => setInspectTarget(target)}
             myName={nickname || authUser?.displayName || 'Player'}
             myAvatarId={avatarId}
+            isSignedIn={Boolean(authUser)}
             social={socialState}
             onRefreshSocial={() => refreshSocialState()}
             onInviteToLobby={handleInviteToLobby}
+            onRequestSignIn={() => openAuthModal('signup')}
             lastError={lastError}
           />
         );
@@ -1083,7 +1474,6 @@ export function ScreenRouter() {
             onLeave={handleLeaveRoom}
             onLeaveMatch={handleLeaveMatch}
             lightMode={lightMode}
-            muted={muted}
             lastError={lastError}
             lastEvent={lastEvent}
             onSetReady={(ready) => emit({ v: PROTOCOL_VERSION, type: 'set-ready', ready })}
@@ -1092,31 +1482,31 @@ export function ScreenRouter() {
               emit({ v: PROTOCOL_VERSION, type: 'update-settings', ...settings })
             }
             onReturnToLobby={() => emit({ v: PROTOCOL_VERSION, type: 'return-to-lobby' })}
-            onOpenSettings={() => setSettingsOpen(true)}
             onInspectPlayer={(target) => setInspectTarget(target)}
             onMatchSnapshotUpdate={handleMatchSnapshotUpdate}
             onMatchComplete={handleMatchComplete}
+            social={socialState}
+            myUid={authUser?.uid ?? null}
+            myName={nickname || authUser?.displayName || 'Player'}
+            myAvatarId={avatarId}
+            isSignedIn={Boolean(authUser)}
+            onRefreshSocial={() => refreshSocialState()}
+            onInviteToLobby={handleInviteToLobby}
+            onRequestSignIn={() => openAuthModal('signup')}
+            onArenaCenterChange={setArenaCenterX}
+            matchHistory={userGameHistory}
           />
         ) : null;
         break;
     }
   }
 
-  const headerRound =
-    !showingGuide && !showingProfile && !showingHistory && replayArchive
-      ? replayArchive.snapshot.round > 0
-        ? replayArchive.snapshot.round
-        : 1
-      : !showingGuide && !showingProfile && !showingHistory && effectiveNav === 'game' && snapshot
-        ? snapshot.round > 0
-          ? snapshot.round
-          : 1
-        : null;
-
   const notificationItems = buildNotificationItems({
     social: socialState,
     readIds: readNotifIds,
     needsVerification: Boolean(authUser && !authUser.emailVerified),
+    pushed: pushedNotifs,
+    adminFeedback: isAdmin ? adminFeedbackItems : undefined,
   });
   const unreadNotificationCount = notificationItems.filter((item) => item.unread).length;
 
@@ -1179,6 +1569,10 @@ export function ScreenRouter() {
             setInMatchGuardOpen(true);
             return;
           }
+          if (!authUser) {
+            openAuthModal('signup');
+            return;
+          }
           setGuideOpen(false);
           setHistoryOpen(false);
           setReplayArchiveId(null);
@@ -1187,12 +1581,24 @@ export function ScreenRouter() {
         profileOpen={showingProfile}
         nickname={nickname}
         avatarId={avatarId}
+        avatarUrl={activeAvatarUrl}
         onOpenIdentity={() => {
           if (!inActiveMatch) setEditNameOpen(true);
         }}
         onHome={onHome}
-        round={headerRound}
+        round={inActiveMatch ? (snapshot?.round && snapshot.round > 0 ? snapshot.round : 1) : null}
+        roundCenterX={inActiveMatch ? arenaCenterX : null}
+        isHomepage={isHomepage}
+        isSignedIn={Boolean(authUser)}
+        userEmail={authUser?.email ?? null}
+        onSignIn={() => openAuthModal('signup')}
+        onSignOut={() => {
+          setProfileOpen(false);
+          return signOutUser();
+        }}
         inActiveMatch={inActiveMatch}
+        lightMode={lightMode}
+        onToggleTheme={handleToggleTheme}
         notifications={notificationItems}
         unreadNotificationCount={unreadNotificationCount}
         onMarkNotificationRead={handleMarkNotificationRead}
@@ -1201,11 +1607,30 @@ export function ScreenRouter() {
         onDeclineLobbyInvite={handleDeclineLobbyInvite}
         onAcceptFriendRequest={handleAcceptFriendRequest}
         onDeclineFriendRequest={handleDeclineFriendRequest}
+        onOpenAdminFeedback={
+          isAdmin
+            ? () => {
+                setGuideOpen(false);
+                setHistoryOpen(false);
+                setReplayArchiveId(null);
+                setProfileInitialSubView('admin');
+                setProfileOpen(true);
+              }
+            : undefined
+        }
+      />
+      <AuthModal
+        open={authModalOpen}
+        initialMode={authModalMode}
+        defaultAvatarId={avatarId}
+        onAuthenticated={() => {}}
+        onClose={() => setAuthModalOpen(false)}
       />
       <EditUsernameModal
         open={editNameOpen}
         initialNickname={nickname}
         avatarId={avatarId}
+        avatarUrl={activeAvatarUrl}
         uid={authUser?.uid ?? null}
         connected={connected}
         onSave={handleSaveIdentityModal}
@@ -1214,8 +1639,6 @@ export function ScreenRouter() {
       <SettingsPopup
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
-        muted={muted}
-        onToggleSound={toggleSound}
         themeId={themeId}
         onSelectTheme={handleSelectTheme}
         inviteProps={{
@@ -1223,12 +1646,17 @@ export function ScreenRouter() {
           myUid: authUser?.uid ?? null,
           myName: nickname || authUser?.displayName || 'Player',
           myAvatarId: avatarId,
+          isSignedIn: Boolean(authUser),
           social: socialState,
           onRefreshSocial: () => refreshSocialState(),
           onInviteToLobby: handleInviteToLobby,
           onOpenPlayerModal: (target) => {
             setSettingsOpen(false);
             setInspectTarget(target);
+          },
+          onRequestSignIn: () => {
+            setSettingsOpen(false);
+            openAuthModal('signup');
           },
         }}
       />
@@ -1241,6 +1669,10 @@ export function ScreenRouter() {
         social={socialState}
         onSocialUpdated={() => refreshSocialState()}
         onInviteToLobby={handleInviteToLobby}
+        onRequestSignIn={() => {
+          setInspectTarget(null);
+          openAuthModal('signup');
+        }}
         onClose={() => setInspectTarget(null)}
       />
       <div
@@ -1269,10 +1701,14 @@ export function ScreenRouter() {
         >
           <div className="fw-modal-panel">
             <h2 id="fw-matchguard-title" className="fw-h2">
-              Quit active match?
+              {snapshot && myPlayerId && snapshot.players.find((p) => p.id === myPlayerId)?.isHost
+                ? 'Return room to lobby?'
+                : 'Leave active match?'}
             </h2>
             <p id="fw-matchguard-body" className="fw-body">
-              You cannot switch to Guide, Profile, or other pages while a round is live. Quit the match to return to the homepage.
+              {snapshot && myPlayerId && snapshot.players.find((p) => p.id === myPlayerId)?.isHost
+                ? 'You cannot switch to Guide, Profile, or other pages while a round is live. Return to the lobby to leave or change settings.'
+                : 'You cannot switch to Guide, Profile, or other pages while a round is live. Leave the match to return to the menu.'}
             </p>
             <div className="fw-lobby__actions">
               <button
@@ -1287,7 +1723,9 @@ export function ScreenRouter() {
                 className="fw-btn fw-btn--primary"
                 onClick={handleLeaveMatch}
               >
-                Quit to Home
+                {snapshot && myPlayerId && snapshot.players.find((p) => p.id === myPlayerId)?.isHost
+                  ? 'Return to Lobby'
+                  : 'Exit to Menu'}
               </button>
             </div>
           </div>

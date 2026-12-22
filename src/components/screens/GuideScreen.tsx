@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Bot,
@@ -12,6 +13,7 @@ import {
   Play,
   RotateCw,
   Shield,
+  SlidersHorizontal,
   Sparkles,
   Target,
   Users,
@@ -90,43 +92,43 @@ const COMBO_RECIPES = [
     id: 'starter',
     name: 'Starter Spark',
     tag: 'Balanced',
-    rules: ['3 lives', '3+ Any', 'Fixed', 'Standard', 'Balanced', 'None'],
-    why: 'Clean baseline rules where pure vocabulary speed decides every round.',
+    rules: ['3 lives', '3+ Any', 'Fixed', 'Standard', 'Balanced', 'Retry'],
+    why: 'Clean baseline rules with randomized standard syllables where pure vocabulary speed decides every round.',
   },
   {
     id: 'chain-climb',
     name: 'Chain Climb',
     tag: 'Tactical',
-    rules: ['3 lives', '3+ Any', 'Word Climb', 'Last Letter', '5 Streak'],
+    rules: ['3 lives', '3+ Any', 'Word Climb', 'Standard', 'Last Letter', '5 Streak'],
     why: 'Every answer sets a letter trap for the next seat while floor length steadily rises.',
   },
   {
     id: 'blitz-rush',
     name: 'Velocity Blitz',
     tag: 'Sprint',
-    rules: ['3 lives', '3+ Any', 'Blitz', 'Common', '3 Streak', 'Next Seat'],
+    rules: ['3 lives', '3+ Any', 'Blitz', 'Easy', 'Common', '3 Streak'],
     why: 'Short fuses keep fingers flying while common clusters reward steady 3-word healing streaks.',
   },
   {
     id: 'clutch-duel',
     name: 'Last-Life Clutch',
     tag: 'High Stakes',
-    rules: ['2 lives', '4+ Short', 'Last Life', 'Rare', 'Rare Letter'],
-    why: 'Low lives and rare chunks turn survival into a razor-edge gamble for Q, X, Z heals.',
+    rules: ['2 lives', '4+ Short', 'Last Life', 'Hard', 'Rare', 'Rare Letter'],
+    why: 'Low lives and hard rare chunks turn survival into a razor-edge gamble for Q, X, Z heals.',
   },
   {
     id: 'wordsmith',
     name: 'Deep Lexicon',
     tag: 'Long Form',
-    rules: ['3 lives', '5+ Mid', 'Prefixes', '7+ Letters', '∞ rds', '∞ min'],
+    rules: ['3 lives', '5+ Mid', 'Standard', 'Prefixes', '7+ Letters', '∞ rds'],
     why: 'Unbounded rounds built for players who love crafting 7+ letter words to sustain life.',
   },
   {
     id: 'hot-potato',
     name: 'Targeted Chaos',
     tag: 'Party',
-    rules: ['4 lives', 'Wave', 'Blitz', 'Pick Target', 'No Doubles'],
-    why: 'After any blast, the survivor manually aims the bomb at their chosen rival seat.',
+    rules: ['4 lives', 'Wave', 'Random', 'Pick Target', 'No Doubles', 'Skip Turn'],
+    why: 'Shifting fuse speeds, wave floors, and wrong-word skips keep every table unpredictable.',
   },
 ] as const;
 
@@ -181,7 +183,7 @@ export function GuideScreen({ onBack, onPlay }: GuideScreenProps) {
         <div className="fw-stack-sm">
           <p className="fw-kicker fw-kicker--red">Field Manual</p>
           <h1 id="fw-guide-title" className="fw-title">
-            How Fuseword works.
+            How Roche works.
           </h1>
           <p className="fw-lead">
             Master the core loop, learn every lobby dial, and mix rules that change how the bomb moves.
@@ -379,15 +381,38 @@ export function GuideScreen({ onBack, onPlay }: GuideScreenProps) {
             <article className="fw-guide-card">
               <div className="fw-guide-card__head">
                 <span className="fw-guide-card__icon" aria-hidden="true">
-                  <Layers size={17} />
+                  <SlidersHorizontal size={17} />
                 </span>
                 <div>
-                  <h3 className="fw-h3">Min Letters & Syllables</h3>
-                  <span className="fw-small fw-mono">3+ Any .. 8+ Titan · 7 pools</span>
+                  <h3 className="fw-h3">Difficulty</h3>
+                  <span className="fw-small fw-mono">Easy · Standard · Hard · Random</span>
                 </div>
               </div>
               <p className="fw-body">
-                <strong>Min Letters</strong> sets the base word floor. <strong>Syllables</strong> swaps the prompt dictionary between <em>Common</em> pairs, <em>Balanced</em>, <em>Prefixes</em> (start), <em>Suffixes</em> (end), <em>Rare</em> (J/Q/X/Z), <em>Chunks</em> (4-letter), and <em>Tricky</em>.
+                Quickly dial in the overall challenge with 4 options: <strong>Easy</strong> (common everyday fragments), <strong>Standard</strong> (default — randomized mix of easy, balanced, prefix, and suffix prompts), <strong>Hard</strong> (tricky, rare, and longer clusters), or <strong>Random</strong> (unpredictable mix across all pools and fuse speeds).
+              </p>
+              <div className="fw-guide-mini-visual" aria-hidden="true">
+                <span className="fw-guide-token">Easy</span>
+                <span className="fw-guide-token">Standard</span>
+                <span className="fw-guide-token fw-guide-token--red">Hard</span>
+                <span className="fw-guide-token">Random</span>
+              </div>
+            </article>
+          ) : null}
+
+          {showCategory('words') ? (
+            <article className="fw-guide-card">
+              <div className="fw-guide-card__head">
+                <span className="fw-guide-card__icon" aria-hidden="true">
+                  <Layers size={17} />
+                </span>
+                <div>
+                  <h3 className="fw-h3">Min Letters &amp; Syllables</h3>
+                  <span className="fw-small fw-mono">3+ Any .. 8+ Titan · 8 pools</span>
+                </div>
+              </div>
+              <p className="fw-body">
+                <strong>Min Letters</strong> sets the base word floor (3–8). <strong>Syllables</strong> lets you pick <em>Common</em>, <em>Balanced</em> (randomized standard mix), <em>Prefixes</em> (openers), <em>Suffixes</em> (endings), <em>Rare</em> (J/Q/V/X/Z), <em>Chunks</em> (longer clusters), <em>Tricky</em>, or <em>Random</em> (every pool combined).
               </p>
               <div className="fw-guide-mini-visual" aria-hidden="true">
                 <span className="fw-guide-mini-tile">STR</span>
@@ -470,16 +495,20 @@ export function GuideScreen({ onBack, onPlay }: GuideScreenProps) {
                 </span>
                 <div>
                   <h3 className="fw-h3">Fuse Pace</h3>
-                  <span className="fw-small fw-mono">Relaxed · Standard · Blitz · Sudden</span>
+                  <span className="fw-small fw-mono">Relaxed · Standard · Blitz · Sudden · Random</span>
                 </div>
               </div>
               <p className="fw-body">
-                Controls the hidden min–max timer range before detonation. <strong>Relaxed</strong> gives breathing room for long words; <strong>Blitz</strong> and <strong>Sudden</strong> demand instant reaction speed.
+                Controls the hidden timer range before detonation. <strong>Relaxed</strong> gives breathing room for long words, <strong>Standard</strong> keeps steady flow, <strong>Blitz</strong> and <strong>Sudden</strong> demand instant speed, and <strong>Random</strong> picks a fresh pace on every new fuse.
               </p>
               <div className="fw-guide-pace-bars" aria-hidden="true">
                 <div className="fw-guide-pace-row">
                   <span className="fw-mono">Relaxed</span>
                   <span className="fw-guide-pace-track"><i style={{ width: '92%' }} /></span>
+                </div>
+                <div className="fw-guide-pace-row">
+                  <span className="fw-mono">Standard</span>
+                  <span className="fw-guide-pace-track"><i style={{ width: '68%' }} /></span>
                 </div>
                 <div className="fw-guide-pace-row">
                   <span className="fw-mono">Blitz</span>
@@ -522,6 +551,23 @@ export function GuideScreen({ onBack, onPlay }: GuideScreenProps) {
             </article>
           ) : null}
 
+          {showCategory('words') ? (
+            <article className="fw-guide-card">
+              <div className="fw-guide-card__head">
+                <span className="fw-guide-card__icon" aria-hidden="true">
+                  <AlertTriangle size={17} />
+                </span>
+                <div>
+                  <h3 className="fw-h3">Wrong Word</h3>
+                  <span className="fw-small fw-mono">Retry · Lose Life · Skip Turn · Life + Pass</span>
+                </div>
+              </div>
+              <p className="fw-body">
+                Decides what happens on an invalid submission: <strong>Retry</strong> lets you keep typing until the fuse pops, <strong>Lose Life</strong> costs a life immediately, <strong>Skip Turn</strong> passes the bomb straight on, and <strong>Life + Pass</strong> costs a life and passes the fuse.
+              </p>
+            </article>
+          ) : null}
+
           {showCategory('table') ? (
             <article className="fw-guide-card">
               <div className="fw-guide-card__head">
@@ -529,8 +575,8 @@ export function GuideScreen({ onBack, onPlay }: GuideScreenProps) {
                   <Target size={17} />
                 </span>
                 <div>
-                  <h3 className="fw-h3">Timeout & Rejoin</h3>
-                  <span className="fw-small fw-mono">Bomb path & mid-game entry</span>
+                  <h3 className="fw-h3">Timeout &amp; Rejoin</h3>
+                  <span className="fw-small fw-mono">Bomb path &amp; mid-game entry</span>
                 </div>
               </div>
               <p className="fw-body">
@@ -546,12 +592,12 @@ export function GuideScreen({ onBack, onPlay }: GuideScreenProps) {
                   <Bot size={17} />
                 </span>
                 <div>
-                  <h3 className="fw-h3">Bot Ranks & Auto-Scale</h3>
-                  <span className="fw-small fw-mono">Random or graded tiers</span>
+                  <h3 className="fw-h3">Presets &amp; Practice</h3>
+                  <span className="fw-small fw-mono">Room codes, custom rules &amp; bots</span>
                 </div>
               </div>
               <p className="fw-body">
-                Pick <strong>Random</strong> or a specific rank from the Lobby roster header and click the Bot icon to add AI opponents. Each bot’s tier can be changed inline directly on its roster row.
+                Use built-in <strong>Presets</strong> (<em>Classic</em>, <em>Blitz</em>, <em>Wordsmith</em>, <em>Chain Climb</em>, <em>Clutch</em>), tap <strong>+</strong> to save your own custom rule set, or hit the shuffle button to randomize all rules. Share your <strong>Room Code</strong> from the Invite popup to bring friends in, or add practice opponents right from the Lobby header.
               </p>
             </article>
           ) : null}

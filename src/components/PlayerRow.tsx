@@ -10,6 +10,7 @@ export type PreviewPlayer = {
   lives: number;
   score?: number;
   avatarId?: string;
+  avatarUrl?: string;
   isBot: boolean;
   botGradeLabel?: string;
   botLevel?: number;

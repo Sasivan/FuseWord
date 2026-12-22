@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
@@ -29,24 +30,21 @@ import {
 import type { UserGameHistoryEntry } from '../../lib/cookies.js';
 import { findMatchArchive } from '../../lib/matchArchive.js';
 import {
-  AVATAR_CATALOG,
-  AVATAR_PACKS,
+  CUSTOM_AVATAR_EVENT,
   getAvatarDataUri,
-  type AvatarPackKey,
+  loadAvatarSourceMode,
+  loadCustomAvatarDataUrl,
+  type AvatarSourceMode,
 } from '../../lib/avatars.js';
 import {
   ADMIN_EMAIL,
-  FIREBASE_AUTH_PROVIDERS_URL,
   formatAuthError,
   hasPasswordProvider,
   isAdminUser,
   refreshAuthUser,
   requestPasswordReset,
   resendVerificationEmail,
-  signInWithEmail,
-  signInWithGoogle,
   signOutUser,
-  signUpWithEmail,
   updateAccountDisplayName,
   updateAccountEmail,
   updateAccountPassword,
@@ -54,13 +52,16 @@ import {
 } from '../../lib/firebase.js';
 import { claimServerUsername, useUsernameAvailability } from '../../lib/usernameCheck.js';
 import {
-  acceptDemoOutgoingDemoSim,
+  computeLeagueFromHistory,
+  deriveLeagueLabelFromAggregate,
+  LEAGUE_TIERS,
+} from '../../lib/league.js';
+import { RankIcon } from '../RankIcon.js';
+import { AvatarPickerModal } from '../AvatarPickerModal.js';
+import {
   acceptFriendRequest,
   declineOrCancelFriendRequest,
-  DEMO_PLAYERS,
-  deriveRankLabel,
   FAVORITE_MODE_OPTIONS,
-  isDemoUid,
   loadOwnProfilePreferences,
   removeFriend,
   respondToLobbyInvite,
@@ -73,10 +74,10 @@ import {
   type SocialState,
 } from '../../lib/social.js';
 import type { ProfileModalTarget } from '../PlayerProfileModal.js';
-import { getTheme, type AppThemeId } from '../../lib/light-mode.js';
-import { ExportScreenshotsPanel } from '../ExportScreenshotsPanel.js';
+import { type AppThemeId } from '../../lib/light-mode.js';
 import { FeedbackScreen } from './FeedbackScreen.js';
 import { AdminFeedbackScreen } from './AdminFeedbackScreen.js';
+import { pushNotification } from '../../lib/notifications.js';
 
 type ProfileScreenProps = {
   user: User | null;
@@ -97,10 +98,9 @@ type ProfileScreenProps = {
   onNicknameUpdated: (nextNickname: string) => void;
   onProfileReloaded: () => Promise<void>;
   onBack: () => void;
+  initialSubView?: ProfileSubView;
 };
 
-type AuthTab = 'signin' | 'signup' | 'forgot';
-type ProfileTab = 'social' | 'customize' | 'history' | 'export' | 'account';
 type ProfileSubView = 'overview' | 'feedback' | 'admin';
 
 function formatMatchDuration(sec: number): string {
@@ -114,7 +114,6 @@ export function ProfileScreen({
   profile,
   nickname,
   avatarId,
-  themeId,
   matchHistory,
   currentRoomCode,
   social,
@@ -128,21 +127,27 @@ export function ProfileScreen({
   onNicknameUpdated,
   onProfileReloaded,
   onBack,
+  initialSubView,
 }: ProfileScreenProps) {
-  const [subView, setSubView] = useState<ProfileSubView>('overview');
-  const [activeTab, setActiveTab] = useState<ProfileTab>('social');
-  const [authTab, setAuthTab] = useState<AuthTab>('signin');
-  const [authEmail, setAuthEmail] = useState('');
-  const [authPassword, setAuthPassword] = useState('');
-  const [authName, setAuthName] = useState(nickname);
-  const [authBusy, setAuthBusy] = useState(false);
-  const [authNotice, setAuthNotice] = useState<{
-    kind: 'ok' | 'err';
-    text: string;
-    showConsoleLink?: boolean;
-  } | null>(null);
-
-  const [packFilter, setPackFilter] = useState<AvatarPackKey | 'all'>('all');
+  const [subView, setSubView] = useState<ProfileSubView>(initialSubView ?? 'overview');
+  const [prevInitialSubView, setPrevInitialSubView] = useState<ProfileSubView | undefined>(
+    initialSubView,
+  );
+  if (prevInitialSubView !== initialSubView) {
+    setPrevInitialSubView(initialSubView);
+    if (initialSubView) {
+      setSubView(initialSubView);
+    }
+  }
+  const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
+  const [editProfileOpen, setEditProfileOpen] = useState(false);
+  const [customAvatarUrl, setCustomAvatarUrl] = useState<string | undefined>(() =>
+    loadCustomAvatarDataUrl(user?.uid),
+  );
+  const [avatarSourceMode, setAvatarSourceMode] = useState<AvatarSourceMode>(() =>
+    loadAvatarSourceMode(user?.uid),
+  );
+  const [selectedTierId, setSelectedTierId] = useState<string | null>(null);
 
   const [prefsUid, setPrefsUid] = useState<string | null>(user?.uid ?? null);
   const [profileNameInput, setProfileNameInput] = useState(
@@ -153,7 +158,20 @@ export function ProfileScreen({
     () => loadOwnProfilePreferences(user?.uid ?? null).favoriteMode,
   );
   const [bioBusy, setBioBusy] = useState(false);
-  const [bioNotice, setBioNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [bioNotice, setBioNoticeRaw] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const setBioNotice = useCallback((next: { kind: 'ok' | 'err'; text: string } | null) => {
+    setBioNoticeRaw(next);
+    if (next) {
+      pushNotification({
+        sender: 'system',
+        senderLabel: 'System',
+        kind: next.kind === 'err' ? 'error' : 'message',
+        tone: next.kind === 'err' ? 'error' : 'success',
+        title: next.kind === 'err' ? 'Profile update failed' : 'Profile updated',
+        detail: next.text,
+      });
+    }
+  }, []);
 
   const currentUid = user?.uid ?? null;
   if (prefsUid !== currentUid) {
@@ -165,26 +183,69 @@ export function ProfileScreen({
   }
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<PublicPlayerProfile[]>([...DEMO_PLAYERS]);
+  const [searchResults, setSearchResults] = useState<PublicPlayerProfile[]>([]);
   const [searchBusy, setSearchBusy] = useState(false);
-  const [socialNotice, setSocialNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [socialNotice, setSocialNoticeRaw] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const setSocialNotice = useCallback((next: { kind: 'ok' | 'err'; text: string } | null) => {
+    setSocialNoticeRaw(next);
+    if (next) {
+      pushNotification({
+        sender: 'friends',
+        senderLabel: 'Friends',
+        kind: next.kind === 'err' ? 'error' : 'message',
+        tone: next.kind === 'err' ? 'error' : 'success',
+        title: next.kind === 'err' ? 'Friends action failed' : 'Friends',
+        detail: next.text,
+      });
+    }
+  }, []);
   const [socialBusyId, setSocialBusyId] = useState<string | null>(null);
 
-  const [editName, setEditName] = useState(profile?.displayName ?? user?.displayName ?? nickname);
   const [newEmail, setNewEmail] = useState('');
   const [emailPassword, setEmailPassword] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [credBusy, setCredBusy] = useState(false);
-  const [credNotice, setCredNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [credNotice, setCredNoticeRaw] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const setCredNotice = useCallback((next: { kind: 'ok' | 'err'; text: string } | null) => {
+    setCredNoticeRaw(next);
+    if (next) {
+      pushNotification({
+        sender: 'system',
+        senderLabel: 'System',
+        kind: next.kind === 'err' ? 'error' : 'message',
+        tone: next.kind === 'err' ? 'error' : 'success',
+        title: next.kind === 'err' ? 'Account security error' : 'Account security',
+        detail: next.text,
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    const syncCustom = () => {
+      setCustomAvatarUrl(loadCustomAvatarDataUrl(user?.uid));
+      setAvatarSourceMode(loadAvatarSourceMode(user?.uid));
+    };
+    syncCustom();
+    window.addEventListener(CUSTOM_AVATAR_EVENT, syncCustom);
+    return () => window.removeEventListener(CUSTOM_AVATAR_EVENT, syncCustom);
+  }, [user?.uid]);
+
+  const trimmedSearchQuery = searchQuery.trim();
+  const visibleSearchResults = trimmedSearchQuery ? searchResults : [];
+  const visibleSearchBusy = Boolean(trimmedSearchQuery) && searchBusy;
 
   useEffect(() => {
     let active = true;
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      return;
+    }
     const timer = window.setTimeout(() => {
       if (!active) return;
       setSearchBusy(true);
-      void searchPlayersByUsername(searchQuery, user?.uid ?? null)
+      void searchPlayersByUsername(trimmed, user?.uid ?? null)
         .then((results) => {
           if (active) setSearchResults(results);
         })
@@ -198,18 +259,42 @@ export function ProfileScreen({
     };
   }, [searchQuery, user?.uid]);
 
-  const filteredAvatars = useMemo(
-    () =>
-      packFilter === 'all'
-        ? AVATAR_CATALOG
-        : AVATAR_CATALOG.filter((item) => item.pack === packFilter),
-    [packFilter],
-  );
+  const recentOpponentNames = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    const myLower = (profile?.displayName ?? user?.displayName ?? nickname ?? '').trim().toLowerCase();
+    for (const entry of matchHistory) {
+      for (const s of entry.standings) {
+        if (s.isBot) continue;
+        const clean = s.name.trim();
+        const key = clean.toLowerCase();
+        if (!clean || key === myLower || seen.has(key)) continue;
+        seen.add(key);
+        out.push(clean);
+        if (out.length >= 6) return out;
+      }
+    }
+    return out;
+  }, [matchHistory, nickname, profile?.displayName, user?.displayName]);
 
+  const [heroAvatarFailedUrl, setHeroAvatarFailedUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!editProfileOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [editProfileOpen]);
   const isAdmin = isAdminUser(user);
   const canManagePassword = hasPasswordProvider(user);
   const activeDisplayName = profile?.displayName ?? user?.displayName ?? (nickname || 'Player');
   const activeAvatarUri = getAvatarDataUri(avatarId);
+  const heroAvatarUri =
+    avatarSourceMode === 'catalog'
+      ? activeAvatarUri
+      : (customAvatarUrl ??
+        (user?.photoURL && heroAvatarFailedUrl !== user.photoURL ? user.photoURL : activeAvatarUri));
 
   const computedLocalStats = useMemo(() => {
     if (profile) {
@@ -236,23 +321,16 @@ export function ProfileScreen({
     computedLocalStats.matchesPlayed > 0
       ? Math.round((computedLocalStats.wins / computedLocalStats.matchesPlayed) * 100)
       : 0;
-  const rankLabel = deriveRankLabel(computedLocalStats.wins, computedLocalStats.bestScore);
+  const league = useMemo(() => computeLeagueFromHistory(matchHistory), [matchHistory]);
+  const rankLabel = league.tier.label;
 
-  const signupNameCheck = useUsernameAvailability(authName, {
-    uid: null,
-    enabled: !user && authTab === 'signup',
-  });
-  const editNameCheck = useUsernameAvailability(editName, {
-    uid: user?.uid ?? null,
-    enabled: Boolean(user),
-  });
   const cardNameTrimmed = profileNameInput.trim();
   const cardNameUnchanged =
     cardNameTrimmed.length >= 2 &&
     cardNameTrimmed.toLowerCase() === activeDisplayName.trim().toLowerCase();
   const cardNameCheck = useUsernameAvailability(profileNameInput, {
     uid: user?.uid ?? null,
-    enabled: activeTab === 'customize',
+    enabled: editProfileOpen,
   });
 
   if (subView === 'admin' && isAdmin) {
@@ -301,7 +379,6 @@ export function ProfileScreen({
         }
         nextDisplayName = claim.displayName;
         onNicknameUpdated(nextDisplayName);
-        setEditName(nextDisplayName);
         if (user) {
           await updateAccountDisplayName(user, nextDisplayName, avatarId);
           await onProfileReloaded();
@@ -347,19 +424,6 @@ export function ProfileScreen({
         kind: 'ok',
         text: `Friend request sent to ${target.displayName}.`,
       });
-      if (isDemoUid(target.uid)) {
-        window.setTimeout(() => {
-          void acceptDemoOutgoingDemoSim(user?.uid ?? null, target.uid).then((accepted) => {
-            if (accepted) {
-              void onRefreshSocial();
-              setSocialNotice({
-                kind: 'ok',
-                text: `${target.displayName} accepted your friend request!`,
-              });
-            }
-          });
-        }, 1600);
-      }
     } catch (error) {
       setSocialNotice({
         kind: 'err',
@@ -443,143 +507,6 @@ export function ProfileScreen({
       });
     } finally {
       setSocialBusyId(null);
-    }
-  }
-
-  async function handleSignIn(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setAuthBusy(true);
-    setAuthNotice(null);
-    try {
-      await signInWithEmail(authEmail, authPassword);
-      setAuthPassword('');
-      setAuthNotice({ kind: 'ok', text: 'Signed in successfully.' });
-    } catch (error) {
-      const formatted = formatAuthError(error);
-      setAuthNotice({
-        kind: 'err',
-        text: formatted.message,
-        showConsoleLink: formatted.isProviderDisabled,
-      });
-    } finally {
-      setAuthBusy(false);
-    }
-  }
-
-  async function handleSignUp(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (signupNameCheck.status !== 'valid') {
-      setAuthNotice({
-        kind: 'err',
-        text: signupNameCheck.detailText || 'Choose a valid, available username.',
-      });
-      return;
-    }
-    setAuthBusy(true);
-    setAuthNotice(null);
-    try {
-      const claim = await claimServerUsername(authName, nickname);
-      if (!claim.ok) {
-        setAuthNotice({
-          kind: 'err',
-          text:
-            claim.reason === 'taken'
-              ? `"${authName.trim()}" is already taken.`
-              : 'Display name must be 2–24 characters.',
-        });
-        return;
-      }
-      await signUpWithEmail({
-        displayName: claim.displayName,
-        email: authEmail,
-        password: authPassword,
-        avatarId,
-      });
-      onNicknameUpdated(claim.displayName);
-      setAuthPassword('');
-      setAuthNotice({
-        kind: 'ok',
-        text: 'Account created. Check your inbox to verify your email and sync scores.',
-      });
-    } catch (error) {
-      const formatted = formatAuthError(error);
-      setAuthNotice({
-        kind: 'err',
-        text: formatted.message,
-        showConsoleLink: formatted.isProviderDisabled,
-      });
-    } finally {
-      setAuthBusy(false);
-    }
-  }
-
-  async function handleForgot(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setAuthBusy(true);
-    setAuthNotice(null);
-    try {
-      await requestPasswordReset(authEmail);
-      setAuthNotice({
-        kind: 'ok',
-        text: 'Password reset email sent. Check your inbox and spam folder.',
-      });
-    } catch (error) {
-      const formatted = formatAuthError(error);
-      setAuthNotice({
-        kind: 'err',
-        text: formatted.message,
-        showConsoleLink: formatted.isProviderDisabled,
-      });
-    } finally {
-      setAuthBusy(false);
-    }
-  }
-
-  async function handleGoogleSignIn() {
-    setAuthBusy(true);
-    setAuthNotice(null);
-    try {
-      await signInWithGoogle();
-    } catch (error) {
-      const formatted = formatAuthError(error);
-      setAuthNotice({ kind: 'err', text: formatted.message });
-    } finally {
-      setAuthBusy(false);
-    }
-  }
-
-  async function handleSaveName(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!user) return;
-    if (editNameCheck.status !== 'valid') {
-      setCredNotice({
-        kind: 'err',
-        text: editNameCheck.detailText || 'Display name must be valid and available.',
-      });
-      return;
-    }
-    setCredBusy(true);
-    setCredNotice(null);
-    try {
-      const claim = await claimServerUsername(editName, activeDisplayName);
-      if (!claim.ok) {
-        setCredNotice({
-          kind: 'err',
-          text:
-            claim.reason === 'taken'
-              ? `"${editName.trim()}" is already taken.`
-              : 'Display name must be 2–24 characters.',
-        });
-        return;
-      }
-      const saved = await updateAccountDisplayName(user, claim.displayName, avatarId);
-      onNicknameUpdated(saved);
-      await onProfileReloaded();
-      setCredNotice({ kind: 'ok', text: 'Display name updated.' });
-    } catch (error) {
-      setCredNotice({ kind: 'err', text: formatAuthError(error).message });
-    } finally {
-      setCredBusy(false);
     }
   }
 
@@ -687,9 +614,6 @@ export function ProfileScreen({
     }
   }
 
-  const pendingRequestCount = social.incomingRequests.length;
-  const pendingInviteCount = social.incomingInvites.length;
-
   return (
     <main className="fw-page fw-profile-page fw-stack" aria-labelledby="fw-profile-title">
       <div className="fw-page-topbar">
@@ -746,18 +670,36 @@ export function ProfileScreen({
       {/* Own Profile Overview Hero */}
       <section className="fw-card fw-profile-hero" aria-label="Profile overview">
         <div className="fw-profile-hero__identity">
-          <img
-            src={activeAvatarUri}
-            alt={`${activeDisplayName}'s avatar`}
-            className="fw-profile-avatar-lg"
-          />
+          <button
+            type="button"
+            className="fw-profile-avatar-btn"
+            onClick={() => setAvatarPickerOpen(true)}
+            aria-label="Change profile picture"
+            title="Upload photo or choose avatar"
+          >
+            <img
+              src={heroAvatarUri}
+              alt={`${activeDisplayName}'s avatar`}
+              className="fw-profile-avatar-lg"
+              referrerPolicy="no-referrer"
+              onError={() => {
+                if (user?.photoURL) setHeroAvatarFailedUrl(user.photoURL);
+              }}
+            />
+            <span className="fw-profile-avatar-btn__badge" aria-hidden="true">
+              <Camera size={14} />
+            </span>
+          </button>
           <div className="fw-stack-sm" style={{ gap: 4 }}>
             <div className="fw-profile-hero__title-row">
               <h1 id="fw-profile-title" className="fw-h2">
                 {activeDisplayName}
               </h1>
-              <span className="fw-player-tag">
-                <Shield size={12} aria-hidden="true" />
+              <span
+                className="fw-player-tag fw-league-badge"
+                style={{ borderColor: league.tier.color, color: league.tier.color }}
+              >
+                <RankIcon tier={league.tier.id} size={14} />
                 <span>{rankLabel}</span>
               </span>
             </div>
@@ -790,7 +732,7 @@ export function ProfileScreen({
             onClick={() => {
               setProfileNameInput(activeDisplayName);
               setBioNotice(null);
-              setActiveTab('customize');
+              setEditProfileOpen(true);
             }}
           >
             <Pencil size={13} aria-hidden="true" />
@@ -817,6 +759,187 @@ export function ProfileScreen({
           </dl>
         </div>
       </section>
+
+      {/* Competitive Valorant-Style League Showcase */}
+      {(() => {
+        const inspectedTier = selectedTierId
+          ? LEAGUE_TIERS.find((t) => t.id === selectedTierId) ?? null
+          : null;
+        const barAccent = inspectedTier ? inspectedTier.color : league.tier.color;
+        let barLeftLabel = 'Unranked';
+        let barRightLabel = 'Play a match to begin climbing';
+        let barPct = league.progressPct;
+        let barAriaLabel = 'Progress toward next league tier';
+
+        if (inspectedTier) {
+          barAriaLabel = `Progress toward ${inspectedTier.label}`;
+          if (inspectedTier.minRating === 0) {
+            barLeftLabel = `${inspectedTier.label} · Entry tier (0 pts)`;
+            barRightLabel = league.ranked
+              ? `Current: ${league.rating.toLocaleString('en-US')} RR (Unlocked)`
+              : 'Finish 1 match or 45s+ to place';
+            barPct = league.ranked ? 100 : 0;
+          } else if (league.rating >= inspectedTier.minRating) {
+            const surplus = league.rating - inspectedTier.minRating;
+            barLeftLabel = `${inspectedTier.label} · Unlocked (${inspectedTier.minRating.toLocaleString('en-US')} pts)`;
+            barRightLabel = `+${surplus.toLocaleString('en-US')} pts past ${inspectedTier.label} (100%)`;
+            barPct = 100;
+          } else {
+            const needed = inspectedTier.minRating - league.rating;
+            barPct = Math.max(0, Math.min(100, Math.round((league.rating / inspectedTier.minRating) * 100)));
+            barLeftLabel = `${inspectedTier.label} · ${league.rating.toLocaleString('en-US')} / ${inspectedTier.minRating.toLocaleString('en-US')} pts`;
+            barRightLabel = `Need ${needed.toLocaleString('en-US')} more pts (${barPct}%)`;
+          }
+        } else if (league.ranked) {
+          barLeftLabel = `${league.tier.label} · ${league.rawTierPoints}/${league.rawTierSpan} pts`;
+          barRightLabel = league.nextTier
+            ? `Next: ${league.nextTier.label} (${league.progressPct}%)`
+            : 'Apex Competitive Tier';
+          barPct = league.progressPct;
+        }
+
+        return (
+          <section
+            className="fw-card fw-league-card fw-league-card--showcase"
+            style={{ '--league-accent': barAccent } as React.CSSProperties}
+            aria-label="Competitive league ranking"
+          >
+            <div className="fw-league-card__top">
+              <div className="fw-league-card__tier">
+                <div className="fw-league-crest-wrap" aria-hidden="true">
+                  <RankIcon tier={(inspectedTier ?? league.tier).id} size={58} glow />
+                </div>
+                <div className="fw-stack-sm" style={{ gap: 3 }}>
+                  <span className="fw-league-kicker">
+                    {inspectedTier ? `Inspecting ${inspectedTier.label}` : 'Competitive Rating'}
+                  </span>
+                  <div className="fw-league-card__heading">
+                    <h2 className="fw-league-tier-title" style={{ color: barAccent }}>
+                      {league.tier.label}
+                    </h2>
+                    <span className="fw-league-rr-chip fw-mono">
+                      {league.ranked
+                        ? league.nextTier
+                          ? `${league.tierRR} / 100 RR`
+                          : `${league.rating.toLocaleString('en-US')} RR`
+                        : 'Unranked'}
+                    </span>
+                    {league.lastDeltaRR !== null ? (
+                      <span
+                        className={
+                          league.lastDeltaRR >= 0
+                            ? 'fw-league-delta fw-league-delta--up fw-mono'
+                            : 'fw-league-delta fw-league-delta--down fw-mono'
+                        }
+                      >
+                        {league.lastDeltaRR >= 0 ? `+${league.lastDeltaRR}` : league.lastDeltaRR} RR
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="fw-small" style={{ margin: 0 }}>
+                    {league.ranked
+                      ? 'Click any rank below to inspect your tier progress.'
+                      : 'Finish a match to place into Bronze and begin climbing.'}
+                  </p>
+                </div>
+              </div>
+
+              <dl className="fw-league-card__stats fw-league-stats-grid fw-league-stats-grid--3">
+                <div className="fw-profile-stat fw-league-stat-box">
+                  <dt>Relative Score</dt>
+                  <dd className="fw-mono">{league.ranked ? `${league.relativeScore.toFixed(1)}` : '—'}</dd>
+                </div>
+                <div className="fw-profile-stat fw-league-stat-box">
+                  <dt>Qualified</dt>
+                  <dd className="fw-mono">{league.qualifyingMatches}</dd>
+                </div>
+                <div className="fw-profile-stat fw-league-stat-box">
+                  <dt>Est. Climb</dt>
+                  <dd className="fw-mono">
+                    {league.nextTier && league.matchesToNextEstimate !== null
+                      ? `~${league.matchesToNextEstimate}m`
+                      : 'MAX'}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+
+            <div className="fw-league-progress">
+              <div className="fw-league-progress__labels fw-small fw-mono">
+                <span>{barLeftLabel}</span>
+                <span>{barRightLabel}</span>
+              </div>
+              <div
+                className="fw-league-progress__track fw-league-progress__track--lg"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={barPct}
+                aria-label={barAriaLabel}
+              >
+                <div
+                  className="fw-league-progress__fill"
+                  style={{ width: `${barPct}%`, backgroundColor: barAccent }}
+                />
+              </div>
+            </div>
+
+            {league.recentDeltas.length > 0 ? (
+              <div className="fw-league-recent" aria-label="Recent RR changes">
+                <span className="fw-small" style={{ fontWeight: 600 }}>Recent RR:</span>
+                <div className="fw-league-recent__chips">
+                  {league.recentDeltas.map((d) => (
+                    <span
+                      key={d.matchId}
+                      className={
+                        d.deltaRR >= 0
+                          ? 'fw-league-recent__chip fw-league-recent__chip--up fw-mono'
+                          : 'fw-league-recent__chip fw-league-recent__chip--down fw-mono'
+                      }
+                      title={`Rank #${d.rank}/${d.totalPlayers}`}
+                    >
+                      {d.deltaRR >= 0 ? `+${d.deltaRR}` : d.deltaRR}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            <div className="fw-league-ladder fw-league-ladder--crested" role="group" aria-label="League tiers">
+              {LEAGUE_TIERS.map((tier, idx) => {
+                const isCurrent = league.ranked && league.tier.id === tier.id;
+                const isReached = league.ranked && idx <= league.tierIndex;
+                const isInspected = selectedTierId === tier.id;
+                return (
+                  <button
+                    key={tier.id}
+                    type="button"
+                    aria-pressed={isInspected}
+                    onClick={() => setSelectedTierId((prev) => (prev === tier.id ? null : tier.id))}
+                    className={[
+                      'fw-league-step fw-league-step--crested fw-league-step--btn',
+                      isReached ? 'fw-league-step--reached' : '',
+                      isCurrent ? 'fw-league-step--current' : '',
+                      isInspected ? 'fw-league-step--selected' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    style={
+                      isInspected || isCurrent
+                        ? { borderColor: tier.color, color: tier.color }
+                        : undefined
+                    }
+                    title={`${tier.label} · starts at ${tier.minRating.toLocaleString('en-US')} pts`}
+                  >
+                    <RankIcon tier={tier.id} size={18} glow={isCurrent || isInspected} />
+                    <span>{tier.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })()}
 
       {user && !user.emailVerified ? (
         <div className="fw-card fw-verify-banner" role="status">
@@ -846,70 +969,8 @@ export function ProfileScreen({
         </div>
       ) : null}
 
-      {/* Profile Section Navigation */}
-      <div className="fw-profile-navtabs" role="tablist" aria-label="Profile sections">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'social'}
-          className={activeTab === 'social' ? 'fw-tab-btn fw-tab-btn--active' : 'fw-tab-btn'}
-          onClick={() => setActiveTab('social')}
-        >
-          <Users size={14} aria-hidden="true" />
-          <span>
-            Friends ({social.friends.length})
-            {pendingRequestCount + pendingInviteCount > 0
-              ? ` · ${pendingRequestCount + pendingInviteCount} new`
-              : ''}
-          </span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'customize'}
-          className={activeTab === 'customize' ? 'fw-tab-btn fw-tab-btn--active' : 'fw-tab-btn'}
-          onClick={() => {
-            setProfileNameInput(activeDisplayName);
-            setActiveTab('customize');
-          }}
-        >
-          <Pencil size={14} aria-hidden="true" />
-          <span>Edit Profile</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'history'}
-          className={activeTab === 'history' ? 'fw-tab-btn fw-tab-btn--active' : 'fw-tab-btn'}
-          onClick={() => setActiveTab('history')}
-        >
-          <History size={14} aria-hidden="true" />
-          <span>Matches ({matchHistory.length})</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'export'}
-          className={activeTab === 'export' ? 'fw-tab-btn fw-tab-btn--active' : 'fw-tab-btn'}
-          onClick={() => setActiveTab('export')}
-        >
-          <Camera size={14} aria-hidden="true" />
-          <span>Export</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'account'}
-          className={activeTab === 'account' ? 'fw-tab-btn fw-tab-btn--active' : 'fw-tab-btn'}
-          onClick={() => setActiveTab('account')}
-        >
-          <KeyRound size={14} aria-hidden="true" />
-          <span>Account</span>
-        </button>
-      </div>
-
-      {activeTab === 'social' ? (
-        <div className="fw-stack">
+      {/* Direct Section 1: Friends & Find Players (No Tabs) */}
+      <div className="fw-stack">
           {socialNotice ? (
             <p
               className={socialNotice.kind === 'err' ? 'fw-feedback-error' : 'fw-feedback-ok'}
@@ -1092,11 +1153,16 @@ export function ProfileScreen({
                           />
                         </span>
                         <span className="fw-social-row__text">
-                          <span className="fw-social-row__name">
-                            {friend.displayName}
-                            {friend.isDemo ? (
-                              <span className="fw-social-badge">Demo</span>
-                            ) : null}
+                          <span className="fw-social-row__name fw-name-with-rank">
+                            <span>{friend.displayName}</span>
+                            <RankIcon
+                              tier={deriveLeagueLabelFromAggregate(
+                                friend.wins,
+                                friend.bestScore,
+                                friend.matchesPlayed,
+                              )}
+                              size={14}
+                            />
                           </span>
                           <span className="fw-small fw-mono">
                             Best {friend.bestScore.toLocaleString('en-US')} · {friend.wins}W
@@ -1188,7 +1254,7 @@ export function ProfileScreen({
                   <span>Find Players</span>
                 </h2>
                 <p className="fw-small">
-                  Search live players or demo contenders by username, view profiles, and send friend requests.
+                  Search live players by username, view profiles, and send friend requests.
                 </p>
               </div>
 
@@ -1198,20 +1264,45 @@ export function ProfileScreen({
                   className="fw-input"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search username (e.g. Viper, KairoByte)…"
+                  placeholder="Search username…"
                   aria-label="Search players by username"
                 />
               </div>
 
-              {searchBusy && searchResults.length === 0 ? (
+              {!trimmedSearchQuery ? (
+                <div className="fw-stack-sm">
+                  <p className="fw-history__empty" style={{ margin: 0 }}>
+                    Enter a username above to search for a player. Only matching accounts are shown.
+                  </p>
+                  {recentOpponentNames.length > 0 ? (
+                    <div className="fw-stack-sm" style={{ gap: 6 }}>
+                      <span className="fw-field-label" style={{ margin: 0 }}>
+                        Seen in your match history
+                      </span>
+                      <div className="fw-recent-opponents">
+                        {recentOpponentNames.map((name) => (
+                          <button
+                            key={name}
+                            type="button"
+                            className="fw-btn fw-btn--ghost fw-btn--sm"
+                            onClick={() => setSearchQuery(name)}
+                          >
+                            {name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : visibleSearchBusy && visibleSearchResults.length === 0 ? (
                 <p className="fw-small">Searching players…</p>
-              ) : searchResults.length === 0 ? (
+              ) : visibleSearchResults.length === 0 ? (
                 <p className="fw-history__empty">
-                  No players found matching "{searchQuery.trim()}".
+                  No players found matching "{trimmedSearchQuery}".
                 </p>
               ) : (
                 <ul className="fw-social-list fw-social-list--scroll">
-                  {searchResults.map((player) => {
+                  {visibleSearchResults.map((player) => {
                     const isFriend = social.friends.some((f) => f.uid === player.uid);
                     const isOutgoing = social.outgoingRequests.some((r) => r.toUid === player.uid);
                     const incoming = social.incomingRequests.find((r) => r.fromUid === player.uid);
@@ -1241,11 +1332,9 @@ export function ProfileScreen({
                             />
                           </span>
                           <span className="fw-social-row__text">
-                            <span className="fw-social-row__name">
-                              {player.displayName}
-                              {player.isDemo ? (
-                                <span className="fw-social-badge">Demo</span>
-                              ) : null}
+                            <span className="fw-social-row__name fw-name-with-rank">
+                              <span>{player.displayName}</span>
+                              <RankIcon tier={player.rankLabel} size={14} />
                             </span>
                             <span className="fw-small fw-mono">
                               {player.rankLabel} · Best {player.bestScore.toLocaleString('en-US')}
@@ -1300,159 +1389,8 @@ export function ProfileScreen({
             </section>
           </div>
         </div>
-      ) : activeTab === 'customize' ? (
-        <div className="fw-profile-grid">
-          <section className="fw-card fw-stack" aria-label="Profile bio and favorite mode">
-            <div className="fw-stack-sm" style={{ gap: 2 }}>
-              <h2 className="fw-h3">Player Card Details</h2>
-              <p className="fw-small">
-                Visible when players click your name in lobbies, matches, or search results.
-              </p>
-            </div>
-
-            {bioNotice ? (
-              <p
-                className={bioNotice.kind === 'err' ? 'fw-feedback-error' : 'fw-feedback-ok'}
-                role="status"
-              >
-                {bioNotice.text}
-              </p>
-            ) : null}
-
-            <form className="fw-stack-sm" onSubmit={handleSaveOwnPrefs}>
-              <label className="fw-field-label" htmlFor="fw-profile-username">
-                Username
-              </label>
-              <div className="fw-input-wrap">
-                <input
-                  id="fw-profile-username"
-                  className={[
-                    'fw-input',
-                    cardNameUnchanged || cardNameCheck.status === 'valid' ? 'fw-input--valid' : '',
-                    !cardNameUnchanged &&
-                    (cardNameCheck.status === 'taken' || cardNameCheck.status === 'invalid')
-                      ? 'fw-input--taken'
-                      : '',
-                    !cardNameUnchanged && cardNameCheck.status === 'taken' ? 'fw-input--has-tag' : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                  type="text"
-                  required
-                  minLength={2}
-                  maxLength={24}
-                  value={profileNameInput}
-                  onChange={(e) => setProfileNameInput(e.target.value)}
-                  placeholder="Enter a unique username"
-                  disabled={bioBusy}
-                />
-                {!cardNameUnchanged && cardNameCheck.status === 'taken' ? (
-                  <span className="fw-input-inline-status">Taken</span>
-                ) : null}
-              </div>
-
-              <label className="fw-field-label" htmlFor="fw-profile-bio">
-                Bio / Tagline
-              </label>
-              <textarea
-                id="fw-profile-bio"
-                className="fw-input fw-textarea"
-                rows={3}
-                maxLength={160}
-                value={bioInput}
-                onChange={(e) => setBioInput(e.target.value)}
-                placeholder="Share your Fuseword playstyle or favorite challenge…"
-                disabled={bioBusy}
-              />
-
-              <label className="fw-field-label" htmlFor="fw-profile-favmode">
-                Favorite Mode
-              </label>
-              <select
-                id="fw-profile-favmode"
-                className="fw-input"
-                value={favoriteModeInput}
-                onChange={(e) => setFavoriteModeInput(e.target.value)}
-                disabled={bioBusy}
-              >
-                {FAVORITE_MODE_OPTIONS.map((mode) => (
-                  <option key={mode} value={mode}>
-                    {mode}
-                  </option>
-                ))}
-              </select>
-
-              <button
-                type="submit"
-                className="fw-btn fw-btn--primary"
-                disabled={bioBusy}
-              >
-                <Check size={15} aria-hidden="true" />
-                <span>{bioBusy ? 'Saving…' : 'Save Profile'}</span>
-              </button>
-            </form>
-          </section>
-
-          <section className="fw-card fw-stack" aria-label="Avatar picker">
-            <div className="fw-row-between">
-              <div className="fw-stack-sm" style={{ gap: 2 }}>
-                <h2 className="fw-h3">Avatar Pack (60)</h2>
-                <p className="fw-small">Click any avatar to equip it across lobbies and matches.</p>
-              </div>
-              <img
-                src={activeAvatarUri}
-                alt="Selected avatar preview"
-                className="fw-profile-avatar-sm"
-              />
-            </div>
-
-            <div className="fw-avatar-packs" role="tablist" aria-label="Avatar categories">
-              {AVATAR_PACKS.map((pack) => (
-                <button
-                  key={pack.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={packFilter === pack.key}
-                  className={
-                    packFilter === pack.key ? 'fw-tab-btn fw-tab-btn--active' : 'fw-tab-btn'
-                  }
-                  onClick={() => setPackFilter(pack.key)}
-                >
-                  {pack.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="fw-avatar-grid" role="listbox" aria-label="Selectable avatars">
-              {filteredAvatars.map((item) => {
-                const selected = item.id === avatarId;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    aria-label={`${item.label} avatar`}
-                    title={item.label}
-                    className={
-                      selected ? 'fw-avatar-tile fw-avatar-tile--selected' : 'fw-avatar-tile'
-                    }
-                    onClick={() => onSelectAvatar(item.id)}
-                  >
-                    <img
-                      src={getAvatarDataUri(item.id)}
-                      alt=""
-                      className="fw-avatar-tile__img"
-                      loading="lazy"
-                    />
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        </div>
-      ) : activeTab === 'history' ? (
-        <section className="fw-card fw-stack" aria-label="Saved match history">
+      {/* Direct Section 2: Match History (No Tabs) */}
+      <section className="fw-card fw-stack" aria-label="Saved match history">
           <div className="fw-row-between">
             <div className="fw-stack-sm" style={{ gap: 2 }}>
               <h2 className="fw-h3 fw-history__title">
@@ -1484,6 +1422,8 @@ export function ProfileScreen({
             <ul className="fw-cookie-history">
               {matchHistory.map((item) => {
                 const hasArchive = findMatchArchive(item.id) !== null;
+                const rankDelta = league.deltasByMatchId[item.id] ?? null;
+                const totalHumans = Math.max(1, (item.totalPlayers || 1) - (item.botCount || 0));
                 return (
                   <li
                     key={item.id}
@@ -1522,6 +1462,20 @@ export function ProfileScreen({
                               ? 'Victory'
                               : `Rank #${item.rank}/${item.totalPlayers}`}
                         </span>
+                        {rankDelta ? (
+                          <span
+                            className={
+                              rankDelta.deltaRR >= 0
+                                ? 'fw-league-delta fw-league-delta--up fw-mono'
+                                : 'fw-league-delta fw-league-delta--down fw-mono'
+                            }
+                            title={`Placement #${rankDelta.rank}/${rankDelta.totalPlayers} · ${rankDelta.ratingAfter} RR after match`}
+                          >
+                            {rankDelta.deltaRR >= 0 ? `+${rankDelta.deltaRR}` : rankDelta.deltaRR} RR
+                          </span>
+                        ) : (
+                          <span className="fw-cookie-history__unranked fw-mono">Unranked</span>
+                        )}
                         <span className="fw-cookie-history__code fw-mono">
                           {item.roomCode}
                         </span>
@@ -1548,6 +1502,17 @@ export function ProfileScreen({
                       <span>{item.rounds} {item.rounds === 1 ? 'round' : 'rounds'}</span>
                       <span>·</span>
                       <span>{item.wordsPlayed} {item.wordsPlayed === 1 ? 'word' : 'words'}</span>
+                      <span>·</span>
+                      <span className="fw-mono">
+                        {totalHumans} {totalHumans === 1 ? 'player' : 'players'}
+                        {(item.botCount ?? 0) > 0 ? ` · ${item.botCount} bot${item.botCount === 1 ? '' : 's'}` : ''}
+                      </span>
+                      {rankDelta ? (
+                        <>
+                          <span>·</span>
+                          <span className="fw-mono">→ {rankDelta.ratingAfter.toLocaleString('en-US')} RR</span>
+                        </>
+                      ) : null}
                       {item.bestWord ? (
                         <>
                           <span>·</span>
@@ -1587,397 +1552,266 @@ export function ProfileScreen({
             </ul>
           )}
         </section>
-      ) : activeTab === 'export' ? (
-        <ExportScreenshotsPanel
-          context={{
-            themeId: themeId ?? getTheme(),
-            nickname: activeDisplayName,
-            avatarId,
-            user,
-            profile,
-            matchHistory,
-            social,
+      {/* Rectangular Avatar Upload & Picker Popup */}
+      <AvatarPickerModal
+        open={avatarPickerOpen}
+        uid={user?.uid ?? null}
+        currentAvatarId={avatarId}
+        currentAvatarUrl={
+          avatarSourceMode === 'catalog'
+            ? undefined
+            : (customAvatarUrl ?? user?.photoURL ?? undefined)
+        }
+        googlePhotoUrl={user?.photoURL ?? null}
+        onSelectAvatarId={(nextId) => onSelectAvatar(nextId)}
+        onCustomAvatarChange={(nextUrl) => {
+          setCustomAvatarUrl(nextUrl);
+          setAvatarSourceMode(loadAvatarSourceMode(user?.uid));
+        }}
+        onClose={() => setAvatarPickerOpen(false)}
+      />
+
+      {/* Separate Edit Profile & Account Security Popup */}
+      {editProfileOpen
+        ? createPortal(
+        <div
+          className="fw-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="fw-edit-profile-popup-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !bioBusy && !credBusy) {
+              setEditProfileOpen(false);
+            }
           }}
-        />
-      ) : !user ? (
-        <section className="fw-card fw-stack" aria-label="Account sign in">
-          <div className="fw-stack-sm">
-            <p className="fw-kicker">Account</p>
-            <h2 className="fw-h2">
-              {authTab === 'signin'
-                ? 'Sign in with email'
-                : authTab === 'signup'
-                  ? 'Create your account'
-                  : 'Reset your password'}
-            </h2>
-            <p className="fw-small">
-              Sync your public profile, friends list, lobby invites, and match scores across devices.
-            </p>
-          </div>
-
-          <div className="fw-profile-tabs" role="tablist" aria-label="Authentication mode">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={authTab === 'signin'}
-              className={authTab === 'signin' ? 'fw-tab-btn fw-tab-btn--active' : 'fw-tab-btn'}
-              onClick={() => {
-                setAuthTab('signin');
-                setAuthNotice(null);
-              }}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={authTab === 'signup'}
-              className={authTab === 'signup' ? 'fw-tab-btn fw-tab-btn--active' : 'fw-tab-btn'}
-              onClick={() => {
-                setAuthTab('signup');
-                setAuthNotice(null);
-              }}
-            >
-              Sign Up
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={authTab === 'forgot'}
-              className={authTab === 'forgot' ? 'fw-tab-btn fw-tab-btn--active' : 'fw-tab-btn'}
-              onClick={() => {
-                setAuthTab('forgot');
-                setAuthNotice(null);
-              }}
-            >
-              Forgot Password
-            </button>
-          </div>
-
-          {authTab === 'signin' ? (
-            <form className="fw-stack-sm" onSubmit={handleSignIn}>
-              <label className="fw-field-label" htmlFor="fw-signin-email">
-                Email
-              </label>
-              <input
-                id="fw-signin-email"
-                className="fw-input"
-                type="email"
-                required
-                autoComplete="email"
-                value={authEmail}
-                onChange={(e) => setAuthEmail(e.target.value)}
-                placeholder="you@example.com"
-                disabled={authBusy}
-              />
-
-              <label className="fw-field-label" htmlFor="fw-signin-password">
-                Password
-              </label>
-              <input
-                id="fw-signin-password"
-                className="fw-input"
-                type="password"
-                required
-                autoComplete="current-password"
-                value={authPassword}
-                onChange={(e) => setAuthPassword(e.target.value)}
-                placeholder="Enter your password"
-                disabled={authBusy}
-              />
-
-              <button
-                type="submit"
-                className="fw-btn fw-btn--primary fw-btn--block"
-                disabled={authBusy}
-              >
-                {authBusy ? 'Signing in…' : 'Sign In'}
-              </button>
-            </form>
-          ) : authTab === 'signup' ? (
-            <form className="fw-stack-sm" onSubmit={handleSignUp}>
-              <label className="fw-field-label" htmlFor="fw-signup-name">
-                Username
-              </label>
-              <div className="fw-input-wrap">
-                <input
-                  id="fw-signup-name"
-                  className={[
-                    'fw-input',
-                    signupNameCheck.status === 'valid' ? 'fw-input--valid' : '',
-                    signupNameCheck.status === 'taken' || signupNameCheck.status === 'invalid'
-                      ? 'fw-input--taken'
-                      : '',
-                    signupNameCheck.status === 'taken' ? 'fw-input--has-tag' : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                  type="text"
-                  required
-                  minLength={2}
-                  maxLength={24}
-                  autoComplete="nickname"
-                  value={authName}
-                  onChange={(e) => setAuthName(e.target.value)}
-                  placeholder="Choose a unique username"
-                  disabled={authBusy}
-                />
-                {signupNameCheck.status === 'taken' ? (
-                  <span className="fw-input-inline-status">Taken</span>
-                ) : null}
+        >
+          <div className="fw-modal fw-edit-profile-modal">
+            <div className="fw-modal__head">
+              <div>
+                <h2 id="fw-edit-profile-popup-title" className="fw-h3">
+                  Edit Profile
+                </h2>
+                <p className="fw-small">
+                  Update your username, bio, favorite mode, or account security.
+                </p>
               </div>
-
-              <label className="fw-field-label" htmlFor="fw-signup-email">
-                Email
-              </label>
-              <input
-                id="fw-signup-email"
-                className="fw-input"
-                type="email"
-                required
-                autoComplete="email"
-                value={authEmail}
-                onChange={(e) => setAuthEmail(e.target.value)}
-                placeholder="you@example.com"
-                disabled={authBusy}
-              />
-
-              <label className="fw-field-label" htmlFor="fw-signup-password">
-                Password (min 6 characters)
-              </label>
-              <input
-                id="fw-signup-password"
-                className="fw-input"
-                type="password"
-                required
-                minLength={6}
-                autoComplete="new-password"
-                value={authPassword}
-                onChange={(e) => setAuthPassword(e.target.value)}
-                placeholder="Create a password"
-                disabled={authBusy}
-              />
-
               <button
-                type="submit"
-                className="fw-btn fw-btn--primary fw-btn--block"
-                disabled={authBusy || signupNameCheck.status !== 'valid'}
+                type="button"
+                className="fw-icon-box-btn"
+                onClick={() => setEditProfileOpen(false)}
+                aria-label="Close edit profile"
+                disabled={bioBusy || credBusy}
               >
-                {authBusy ? 'Creating account…' : 'Create Account'}
+                <X size={16} aria-hidden="true" />
               </button>
-            </form>
-          ) : (
-            <form className="fw-stack-sm" onSubmit={handleForgot}>
-              <label className="fw-field-label" htmlFor="fw-forgot-email">
-                Account email
-              </label>
-              <input
-                id="fw-forgot-email"
-                className="fw-input"
-                type="email"
-                required
-                autoComplete="email"
-                value={authEmail}
-                onChange={(e) => setAuthEmail(e.target.value)}
-                placeholder="you@example.com"
-                disabled={authBusy}
-              />
+            </div>
 
-              <button
-                type="submit"
-                className="fw-btn fw-btn--primary fw-btn--block"
-                disabled={authBusy}
-              >
-                {authBusy ? 'Sending reset link…' : 'Send Reset Link'}
-              </button>
-            </form>
-          )}
-
-          {authNotice ? (
-            <div
-              className={
-                authNotice.kind === 'err' ? 'fw-feedback-error' : 'fw-feedback-ok'
-              }
-              role="status"
-            >
-              <p style={{ margin: 0 }}>{authNotice.text}</p>
-              {authNotice.showConsoleLink ? (
-                <p style={{ margin: '6px 0 0', fontSize: 12.5 }}>
-                  Console path:{' '}
-                  <span className="fw-mono">{FIREBASE_AUTH_PROVIDERS_URL}</span>
+            <div className="fw-edit-profile-modal__body">
+              {bioNotice ? (
+                <p
+                  className={bioNotice.kind === 'err' ? 'fw-feedback-error' : 'fw-feedback-ok'}
+                  role="status"
+                >
+                  {bioNotice.text}
                 </p>
               ) : null}
-            </div>
-          ) : null}
 
-          <div className="fw-divider-label">
-            <span>or</span>
-          </div>
+              <form className="fw-stack-sm" onSubmit={handleSaveOwnPrefs}>
+                <label className="fw-field-label" htmlFor="fw-profile-username">
+                  Username
+                </label>
+                <div className="fw-input-wrap">
+                  <input
+                    id="fw-profile-username"
+                    className={[
+                      'fw-input',
+                      cardNameUnchanged || cardNameCheck.status === 'valid' ? 'fw-input--valid' : '',
+                      !cardNameUnchanged &&
+                      (cardNameCheck.status === 'taken' || cardNameCheck.status === 'invalid')
+                        ? 'fw-input--taken'
+                        : '',
+                      !cardNameUnchanged && cardNameCheck.status === 'taken' ? 'fw-input--has-tag' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={24}
+                    value={profileNameInput}
+                    onChange={(e) => setProfileNameInput(e.target.value)}
+                    placeholder="Enter a unique username"
+                    disabled={bioBusy}
+                  />
+                  {!cardNameUnchanged && cardNameCheck.status === 'taken' ? (
+                    <span className="fw-input-inline-status">Taken</span>
+                  ) : null}
+                </div>
 
-          <button
-            type="button"
-            className="fw-btn fw-btn--ghost fw-btn--block"
-            onClick={handleGoogleSignIn}
-            disabled={authBusy}
-          >
-            Continue with Google
-          </button>
-        </section>
-      ) : (
-        <section className="fw-card fw-stack" aria-label="Credentials and security">
-          <div className="fw-stack-sm" style={{ gap: 2 }}>
-            <h2 className="fw-h3">Credentials & Security</h2>
-            <p className="fw-small">Update your display name, email, or password.</p>
-          </div>
-
-          {credNotice ? (
-            <p
-              className={credNotice.kind === 'err' ? 'fw-feedback-error' : 'fw-feedback-ok'}
-              role="status"
-            >
-              {credNotice.text}
-            </p>
-          ) : null}
-
-          <form className="fw-stack-sm" onSubmit={handleSaveName}>
-            <label className="fw-field-label" htmlFor="fw-edit-name">
-              Display name
-            </label>
-            <div className="fw-nickname-row">
-              <div className="fw-input-wrap">
-                <input
-                  id="fw-edit-name"
-                  className={[
-                    'fw-input',
-                    editNameCheck.status === 'valid' ? 'fw-input--valid' : '',
-                    editNameCheck.status === 'taken' || editNameCheck.status === 'invalid'
-                      ? 'fw-input--taken'
-                      : '',
-                    editNameCheck.status === 'taken' ? 'fw-input--has-tag' : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                  type="text"
-                  required
-                  minLength={2}
-                  maxLength={24}
-                  value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                  disabled={credBusy}
+                <label className="fw-field-label" htmlFor="fw-profile-bio">
+                  Bio / Tagline
+                </label>
+                <textarea
+                  id="fw-profile-bio"
+                  className="fw-input fw-textarea"
+                  rows={3}
+                  maxLength={160}
+                  value={bioInput}
+                  onChange={(e) => setBioInput(e.target.value)}
+                  placeholder="Share your Roche playstyle or favorite challenge…"
+                  disabled={bioBusy}
                 />
-                {editNameCheck.status === 'taken' ? (
-                  <span className="fw-input-inline-status">Taken</span>
-                ) : null}
-              </div>
-              <button
-                type="submit"
-                className="fw-icon-box-btn"
-                disabled={credBusy || editNameCheck.status !== 'valid'}
-                aria-label="Save display name"
-                title="Save display name"
-              >
-                <Check size={16} aria-hidden="true" />
-              </button>
-            </div>
-          </form>
 
-          {canManagePassword ? (
-            <>
-              <form className="fw-stack-sm fw-cred-section" onSubmit={handleUpdateEmail}>
-                <span className="fw-field-label">Change email address</span>
-                <input
+                <label className="fw-field-label" htmlFor="fw-profile-favmode">
+                  Favorite Mode
+                </label>
+                <select
+                  id="fw-profile-favmode"
                   className="fw-input"
-                  type="email"
-                  required
-                  value={newEmail}
-                  onChange={(e) => setNewEmail(e.target.value)}
-                  placeholder="New email address"
-                  autoComplete="email"
-                  disabled={credBusy}
-                />
-                <input
-                  className="fw-input"
-                  type="password"
-                  required
-                  value={emailPassword}
-                  onChange={(e) => setEmailPassword(e.target.value)}
-                  placeholder="Current password"
-                  autoComplete="current-password"
-                  disabled={credBusy}
-                />
-                <button
-                  type="submit"
-                  className="fw-btn fw-btn--ghost"
-                  disabled={credBusy}
+                  value={favoriteModeInput}
+                  onChange={(e) => setFavoriteModeInput(e.target.value)}
+                  disabled={bioBusy}
                 >
-                  <UserCheck size={15} aria-hidden="true" />
-                  <span>Update Email</span>
-                </button>
-              </form>
+                  {FAVORITE_MODE_OPTIONS.map((mode) => (
+                    <option key={mode} value={mode}>
+                      {mode}
+                    </option>
+                  ))}
+                </select>
 
-              <form className="fw-stack-sm fw-cred-section" onSubmit={handleUpdatePassword}>
-                <span className="fw-field-label">Change password</span>
-                <input
-                  className="fw-input"
-                  type="password"
-                  required
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  placeholder="Current password"
-                  autoComplete="current-password"
-                  disabled={credBusy}
-                />
-                <input
-                  className="fw-input"
-                  type="password"
-                  required
-                  minLength={6}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="New password (min 6 chars)"
-                  autoComplete="new-password"
-                  disabled={credBusy}
-                />
-                <input
-                  className="fw-input"
-                  type="password"
-                  required
-                  minLength={6}
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Confirm new password"
-                  autoComplete="new-password"
-                  disabled={credBusy}
-                />
-                <div className="fw-lobby__actions">
-                  <button
-                    type="submit"
-                    className="fw-btn fw-btn--primary"
-                    disabled={credBusy}
-                  >
-                    <KeyRound size={15} aria-hidden="true" />
-                    <span>Update Password</span>
-                  </button>
+                <div className="fw-modal__foot">
                   <button
                     type="button"
                     className="fw-btn fw-btn--ghost"
-                    onClick={handleSendResetForCurrent}
-                    disabled={credBusy}
+                    onClick={() => setEditProfileOpen(false)}
+                    disabled={bioBusy}
                   >
-                    Reset via Email
+                    Close
+                  </button>
+                  <button
+                    type="submit"
+                    className="fw-btn fw-btn--primary"
+                    disabled={bioBusy}
+                  >
+                    <Check size={15} aria-hidden="true" />
+                    <span>{bioBusy ? 'Saving…' : 'Save Changes'}</span>
                   </button>
                 </div>
               </form>
-            </>
-          ) : (
-            <div className="fw-cred-section">
-              <p className="fw-small">
-                Signed in with Google. Manage your email and password through your Google account settings.
-              </p>
+
+              {user ? (
+                <>
+                  <hr className="fw-divider" />
+                  <div className="fw-stack-sm">
+                    <span className="fw-field-label">Account &amp; Security</span>
+                    {credNotice ? (
+                      <p
+                        className={credNotice.kind === 'err' ? 'fw-feedback-error' : 'fw-feedback-ok'}
+                        role="status"
+                      >
+                        {credNotice.text}
+                      </p>
+                    ) : null}
+                    <div className="fw-edit-profile-email-row">
+                      <span className="fw-small fw-mono">{user.email}</span>
+                      <span className="fw-small">
+                        {user.emailVerified ? 'Verified' : 'Unverified'}
+                      </span>
+                    </div>
+
+                    {canManagePassword ? (
+                      <>
+                        <form className="fw-stack-sm fw-cred-section" onSubmit={handleUpdateEmail}>
+                          <span className="fw-field-label">Change email address</span>
+                          <input
+                            className="fw-input"
+                            type="email"
+                            required
+                            value={newEmail}
+                            onChange={(e) => setNewEmail(e.target.value)}
+                            placeholder="New email address"
+                            autoComplete="email"
+                            disabled={credBusy}
+                          />
+                          <input
+                            className="fw-input"
+                            type="password"
+                            required
+                            value={emailPassword}
+                            onChange={(e) => setEmailPassword(e.target.value)}
+                            placeholder="Current password"
+                            autoComplete="current-password"
+                            disabled={credBusy}
+                          />
+                          <button type="submit" className="fw-btn fw-btn--ghost fw-btn--sm" disabled={credBusy}>
+                            <UserCheck size={14} aria-hidden="true" />
+                            <span>Update Email</span>
+                          </button>
+                        </form>
+
+                        <form className="fw-stack-sm fw-cred-section" onSubmit={handleUpdatePassword}>
+                          <span className="fw-field-label">Change password</span>
+                          <input
+                            className="fw-input"
+                            type="password"
+                            required
+                            value={currentPassword}
+                            onChange={(e) => setCurrentPassword(e.target.value)}
+                            placeholder="Current password"
+                            autoComplete="current-password"
+                            disabled={credBusy}
+                          />
+                          <input
+                            className="fw-input"
+                            type="password"
+                            required
+                            minLength={6}
+                            value={newPassword}
+                            onChange={(e) => setNewPassword(e.target.value)}
+                            placeholder="New password (min 6 chars)"
+                            autoComplete="new-password"
+                            disabled={credBusy}
+                          />
+                          <input
+                            className="fw-input"
+                            type="password"
+                            required
+                            minLength={6}
+                            value={confirmPassword}
+                            onChange={(e) => setConfirmPassword(e.target.value)}
+                            placeholder="Confirm new password"
+                            autoComplete="new-password"
+                            disabled={credBusy}
+                          />
+                          <div className="fw-lobby__actions">
+                            <button type="submit" className="fw-btn fw-btn--primary fw-btn--sm" disabled={credBusy}>
+                              <KeyRound size={14} aria-hidden="true" />
+                              <span>Update Password</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="fw-btn fw-btn--ghost fw-btn--sm"
+                              onClick={handleSendResetForCurrent}
+                              disabled={credBusy}
+                            >
+                              Reset via Email
+                            </button>
+                          </div>
+                        </form>
+                      </>
+                    ) : (
+                      <p className="fw-small">
+                        Signed in with Google. Manage your email and password through your Google account settings.
+                      </p>
+                    )}
+                  </div>
+                </>
+              ) : null}
             </div>
-          )}
-        </section>
-      )}
+          </div>
+        </div>,
+        document.body,
+      ) : null}
     </main>
   );
 }

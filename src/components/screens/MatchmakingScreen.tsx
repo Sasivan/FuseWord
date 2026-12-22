@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Check, Copy, LogOut, Radar, UserPlus, Users } from 'lucide-react';
+import { ArrowLeft, Check, Clock, LogOut, Radar, Share2, Users } from 'lucide-react';
 import type { ClientSnapshot } from '@fuseword/protocol';
-import { getAvatarDataUri } from '../../lib/avatars.js';
+import { PlayerAvatar } from '../PlayerAvatar.js';
 import type { SocialState } from '../../lib/social.js';
 import type { ProfileModalTarget } from '../PlayerProfileModal.js';
 import { ShareRoomModal } from '../ShareRoomModal.js';
@@ -12,10 +12,12 @@ type MatchmakingScreenProps = {
   myUid?: string | null;
   myName?: string;
   myAvatarId?: string;
+  isSignedIn?: boolean;
   social?: SocialState;
   onRefreshSocial?: () => Promise<void> | void;
   onInviteToLobby?: (targetUid: string, targetName: string) => Promise<void> | void;
   onInspectPlayer?: (target: ProfileModalTarget) => void;
+  onRequestSignIn?: () => void;
   onLeave: () => void;
 };
 
@@ -25,13 +27,15 @@ export function MatchmakingScreen({
   myUid,
   myName,
   myAvatarId,
+  isSignedIn,
   social,
   onRefreshSocial,
   onInviteToLobby,
   onInspectPlayer,
+  onRequestSignIn,
   onLeave,
 }: MatchmakingScreenProps) {
-  const [copiedCode, setCopiedCode] = useState(false);
+  const signedIn = isSignedIn ?? Boolean(myUid);
   const [shareOpen, setShareOpen] = useState(false);
 
   const playerCount = snapshot.players.length;
@@ -83,16 +87,37 @@ export function MatchmakingScreen({
         ? Math.ceil(countdownDuration / 1000)
         : null;
 
-  const needed = Math.max(0, minRequired - playerCount);
-  const fillPercent = Math.min(100, Math.round((playerCount / minRequired) * 100));
+  const searchElapsedSeed = snapshot.searchElapsedMs ?? 0;
+  const [elapsedTick, setElapsedTick] = useState<{ key: string; sec: number }>({
+    key: snapshot.roomCode,
+    sec: Math.floor(searchElapsedSeed / 1000),
+  });
 
-  function handleCopyCode() {
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      void navigator.clipboard.writeText(snapshot.roomCode).catch(() => {});
-    }
-    setCopiedCode(true);
-    window.setTimeout(() => setCopiedCode(false), 1800);
-  }
+  useEffect(() => {
+    if (isArming) return;
+    const baseMs = searchElapsedSeed;
+    const startedAt = Date.now();
+    const tick = () => {
+      const totalSec = Math.floor((baseMs + Math.max(0, Date.now() - startedAt)) / 1000);
+      setElapsedTick((prev) =>
+        prev.key === snapshot.roomCode && prev.sec === totalSec
+          ? prev
+          : { key: snapshot.roomCode, sec: totalSec },
+      );
+    };
+    const init = window.setTimeout(tick, 0);
+    const interval = window.setInterval(tick, 1000);
+    return () => {
+      window.clearTimeout(init);
+      window.clearInterval(interval);
+    };
+  }, [snapshot.roomCode, searchElapsedSeed, isArming]);
+
+  const elapsedSeconds =
+    elapsedTick.key === snapshot.roomCode ? elapsedTick.sec : Math.floor(searchElapsedSeed / 1000);
+  const elapsedLabel = `${Math.floor(elapsedSeconds / 60)}:${String(elapsedSeconds % 60).padStart(2, '0')}`;
+
+  const fillPercent = Math.min(100, Math.round((playerCount / minRequired) * 100));
 
   return (
     <main className="fw-page fw-matchmaking fw-stack" aria-labelledby="fw-matchmaking-title">
@@ -124,7 +149,9 @@ export function MatchmakingScreen({
               <Radar size={22} />
             </span>
             <div>
-              <p className="fw-kicker">Random Public Lobby · {minRequired}–{maxPlayers} Players</p>
+              <p className="fw-kicker">
+                Public Lobby · Room <span className="fw-mono">{snapshot.roomCode}</span>
+              </p>
               <h1 id="fw-matchmaking-title" className="fw-h2">
                 {isArming
                   ? `Match launching in ${countLeft ?? 5}s`
@@ -132,43 +159,38 @@ export function MatchmakingScreen({
               </h1>
               <p className="fw-small">
                 {isArming
-                  ? `Minimum ${minRequired} players reached. Others can still join up to ${maxPlayers} before start.`
-                  : `Waiting for ${needed} more ${needed === 1 ? 'player' : 'players'} to auto-start the match.`}
+                  ? `Match locked in. Others can still join up to ${maxPlayers} before start.`
+                  : 'Waiting for more players to join the table…'}
               </p>
             </div>
           </div>
 
           <div className="fw-matchmaking__controls">
-            <div className="fw-matchmaking__code">
-              <span className="fw-mono fw-matchmaking__code-text">{snapshot.roomCode}</span>
-              <button
-                type="button"
-                className="fw-icon-box-btn"
-                onClick={handleCopyCode}
-                aria-label={copiedCode ? 'Room code copied' : 'Copy room code'}
-                title={copiedCode ? 'Copied' : 'Copy code'}
-              >
-                {copiedCode ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-              </button>
+            <div className="fw-matchmaking__timer fw-mono" aria-label={`Searching for ${elapsedLabel}`}>
+              <Clock size={14} aria-hidden="true" />
+              <span>{elapsedLabel}</span>
+            </div>
+
+            {playerCount < maxPlayers ? (
               <button
                 type="button"
                 className="fw-icon-box-btn"
                 onClick={() => setShareOpen(true)}
-                aria-label="Invite friends or share room link"
-                title="Invite friends"
+                aria-label={signedIn ? 'Invite friends or share room link' : 'Share room code and link'}
+                title={signedIn ? 'Share & invite friends' : 'Share room link'}
               >
-                <UserPlus size={14} aria-hidden="true" />
+                <Share2 size={15} aria-hidden="true" />
               </button>
-            </div>
+            ) : null}
 
             <button
               type="button"
-              className="fw-btn fw-btn--ghost fw-btn--sm"
+              className="fw-icon-box-btn"
               onClick={onLeave}
               aria-label="Leave matchmaking"
+              title="Leave"
             >
-              <LogOut size={14} aria-hidden="true" />
-              <span>Leave</span>
+              <LogOut size={15} aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -198,8 +220,9 @@ export function MatchmakingScreen({
         <ul className="fw-matchmaking__slots" aria-label="Players in matchmaking lobby">
           {snapshot.players.map((player) => (
             <li key={player.id} className="fw-matchmaking__slot fw-matchmaking__slot--filled">
-              <img
-                src={getAvatarDataUri(player.avatarId)}
+              <PlayerAvatar
+                avatarId={player.avatarId}
+                avatarUrl={player.avatarUrl}
                 alt=""
                 className="fw-matchmaking__avatar"
               />
@@ -208,9 +231,7 @@ export function MatchmakingScreen({
                   {player.nickname}
                   {player.id === myPlayerId ? ' (You)' : ''}
                 </span>
-                <span className="fw-matchmaking__slot-meta">
-                  {player.isHost ? 'Room Lead' : 'Joined'}
-                </span>
+                <span className="fw-matchmaking__slot-meta">Joined</span>
               </div>
               <span className="fw-matchmaking__check" aria-label="Connected">
                 <Check size={13} aria-hidden="true" />
@@ -223,7 +244,7 @@ export function MatchmakingScreen({
               <span className="fw-matchmaking__pulse" aria-hidden="true" />
               <div className="fw-matchmaking__slot-info">
                 <span className="fw-matchmaking__slot-name">Searching…</span>
-                <span className="fw-matchmaking__slot-meta">Waiting for random player</span>
+                <span className="fw-matchmaking__slot-meta">Open seat</span>
               </div>
             </li>
           ))}
@@ -236,10 +257,15 @@ export function MatchmakingScreen({
         myUid={myUid}
         myName={myName}
         myAvatarId={myAvatarId}
+        isSignedIn={signedIn}
         social={social}
         onRefreshSocial={onRefreshSocial}
         onInviteToLobby={onInviteToLobby}
         onOpenPlayerModal={onInspectPlayer}
+        onRequestSignIn={() => {
+          setShareOpen(false);
+          onRequestSignIn?.();
+        }}
         onClose={() => setShareOpen(false)}
       />
     </main>

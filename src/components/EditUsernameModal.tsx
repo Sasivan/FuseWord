@@ -13,6 +13,7 @@ import {
   claimServerUsername,
   useUsernameAvailability,
 } from '../lib/usernameCheck.js';
+import { PlayerAvatar } from './PlayerAvatar.js';
 
 function shuffleCandidates(current: string): string[] {
   const list = RANDOM_PLAYER_NAMES.filter(
@@ -29,6 +30,7 @@ type EditUsernameModalProps = {
   open: boolean;
   initialNickname: string;
   avatarId?: string;
+  avatarUrl?: string | null;
   uid?: string | null;
   connected: boolean;
   onSave: (nextNickname: string, nextAvatarId: string) => Promise<void> | void;
@@ -38,6 +40,7 @@ type EditUsernameModalProps = {
 function EditUsernameModalBody({
   initialNickname,
   avatarId = DEFAULT_AVATAR_ID,
+  avatarUrl = null,
   uid = null,
   connected,
   onSave,
@@ -132,7 +135,7 @@ function EditUsernameModalBody({
       }}
     >
       <div className="fw-modal-panel fw-identity-modal fw-stack">
-        <div className="fw-row-between">
+        <div className="fw-modal-head">
           <div className="fw-stack-sm" style={{ gap: 2 }}>
             <p className="fw-kicker">Player Identity</p>
             <h2 id="fw-edit-username-title" className="fw-h2">
@@ -141,7 +144,7 @@ function EditUsernameModalBody({
           </div>
           <button
             type="button"
-            className="fw-icon-box-btn"
+            className="fw-icon-box-btn fw-modal-close"
             onClick={onClose}
             disabled={submitting}
             aria-label="Close identity editor"
@@ -153,8 +156,9 @@ function EditUsernameModalBody({
 
         <form className="fw-stack-sm" onSubmit={handleSubmit}>
           <div className="fw-seat-preview" aria-hidden="true">
-            <img
-              src={getAvatarDataUri(draftAvatarId)}
+            <PlayerAvatar
+              avatarId={draftAvatarId}
+              avatarUrl={avatarUrl}
               alt=""
               className="fw-seat-preview__avatar-img"
             />
@@ -288,6 +292,7 @@ export function EditUsernameModal({
   open,
   initialNickname,
   avatarId,
+  avatarUrl,
   uid,
   connected,
   onSave,
@@ -299,6 +304,7 @@ export function EditUsernameModal({
       key={`${initialNickname}-${avatarId ?? ''}-open`}
       initialNickname={initialNickname}
       avatarId={avatarId}
+      avatarUrl={avatarUrl}
       uid={uid}
       connected={connected}
       onSave={onSave}

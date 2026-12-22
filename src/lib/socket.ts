@@ -1,8 +1,11 @@
 import { io, type Socket } from 'socket.io-client';
 import { PROTOCOL_VERSION, type ClientMessage, type ServerMessage } from '@fuseword/protocol';
+import { getCookie, setCookie } from './cookies.js';
 
 const MESSAGE_EVENT = 'message';
 const STORAGE_KEY = 'fuseword.session';
+const NICKNAME_COOKIE = 'fw_username';
+const NICKNAME_STORAGE_KEY = 'fuseword.nickname';
 
 const SERVER_URL: string =
   (import.meta.env.VITE_SERVER_URL as string | undefined) ?? window.location.origin;
@@ -79,10 +82,31 @@ export function storeStoredPrefs(patch: StoredPrefs): void {
   } catch {
     // ignore
   }
+  if (typeof patch.nickname === 'string') {
+    const clean = patch.nickname.trim();
+    if (clean.length >= 2) {
+      setCookie(NICKNAME_COOKIE, clean);
+      try {
+        localStorage.setItem(NICKNAME_STORAGE_KEY, clean);
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+  }
 }
 
 export function loadStoredNickname(): string {
-  return loadStoredPrefs().nickname ?? '';
+  const fromCookie = getCookie(NICKNAME_COOKIE)?.trim() ?? '';
+  if (fromCookie.length >= 2) return fromCookie;
+  const fromSession = loadStoredPrefs().nickname?.trim() ?? '';
+  if (fromSession.length >= 2) return fromSession;
+  try {
+    const fromLocal = localStorage.getItem(NICKNAME_STORAGE_KEY)?.trim() ?? '';
+    if (fromLocal.length >= 2) return fromLocal;
+  } catch {
+    // ignore
+  }
+  return '';
 }
 
 export function loadStoredRoomCode(): string {
@@ -172,7 +196,10 @@ export function clearRejoinSession(roomCode: string): void {
 export function connectSocket(): Socket {
   return io(SERVER_URL, {
     transports: ['websocket', 'polling'],
-    reconnection: false,
+    reconnection: true,
+    reconnectionAttempts: 12,
+    reconnectionDelay: 600,
+    reconnectionDelayMax: 3000,
   });
 }
 

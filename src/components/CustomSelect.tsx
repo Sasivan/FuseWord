@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 
 export type CustomSelectOption = {
   value: string;
   label: string;
   meta?: string;
+  icon?: ReactNode;
   disabled?: boolean;
 };
 
@@ -110,6 +111,9 @@ export function CustomSelect({
       >
         <span className="fw-cselect__value">
           <span className="fw-cselect__label">{selected?.label ?? value}</span>
+          {selected?.icon ? (
+            <span className="fw-cselect__icon" aria-hidden="true">{selected.icon}</span>
+          ) : null}
           {selected?.meta ? (
             <span className="fw-cselect__meta">{selected.meta}</span>
           ) : null}
@@ -147,7 +151,12 @@ export function CustomSelect({
                   }}
                 >
                   <span className="fw-cselect__option-main">
-                    <span className="fw-cselect__option-label">{opt.label}</span>
+                    <span className="fw-cselect__option-label-wrap">
+                      <span className="fw-cselect__option-label">{opt.label}</span>
+                      {opt.icon ? (
+                        <span className="fw-cselect__icon" aria-hidden="true">{opt.icon}</span>
+                      ) : null}
+                    </span>
                     {opt.meta ? (
                       <span className="fw-cselect__option-meta">{opt.meta}</span>
                     ) : null}

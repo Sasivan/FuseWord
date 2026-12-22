@@ -10,11 +10,7 @@ import {
   type SessionHistoryItem,
 } from '@fuseword/protocol';
 import { STARTING_LIVES } from '@fuseword/engine';
-import {
-  getBotProfile,
-  pickGlobalBotPersona,
-  pickRandomBotTier,
-} from './bots.js';
+import { getBotProfile, pickGlobalBotPersona } from './bots.js';
 
 export const MAX_PLAYERS_PER_ROOM = 8;
 export const MIN_PLAYERS_TO_START = 1;
@@ -32,6 +28,7 @@ export type LobbyMember = {
   id: string;
   nickname: string;
   avatarId?: string;
+  avatarUrl?: string;
   lives: number;
   isBot: boolean;
   botTier?: BotTierId;
@@ -39,6 +36,8 @@ export type LobbyMember = {
   botLevel?: number;
   botRating?: number;
   botCountry?: string;
+  botPeakRound?: number;
+  botTargetMaxScore?: number;
   ready: boolean;
   isHost: boolean;
   leftMatch?: boolean;
@@ -58,6 +57,7 @@ export type Lobby = {
   createdAtMs: number;
   lastActivityAtMs: number;
   noConnectedHumansSinceMs: number | null;
+  reachedThreeHumansAtMs: number | null;
   settings: RoomSettings;
 };
 
@@ -70,9 +70,11 @@ export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
   minWordLength: 3,
   wordLengthMode: 'fixed',
   fuseSpeed: 'standard',
+  difficulty: 'standard',
   syllableDifficulty: 'standard',
   wordConstraint: 'none',
   lifeRegainMode: 'off',
+  wrongWordPenalty: 'retry',
   allowLateJoin: true,
 };
 
@@ -89,7 +91,9 @@ export function summarizeRoomConstraints(settings: RoomSettings): string {
         ? 'Blitz'
         : settings.fuseSpeed === 'sudden'
           ? 'Sudden'
-          : 'Relaxed',
+          : settings.fuseSpeed === 'random'
+            ? 'Random Fuse'
+            : 'Relaxed',
     );
   }
   const lenMode = settings.wordLengthMode ?? 'fixed';
@@ -106,6 +110,15 @@ export function summarizeRoomConstraints(settings: RoomSettings): string {
               : '';
     parts.push(modeTag ? `${settings.minWordLength}+ ${modeTag}` : `${settings.minWordLength}+ Ltrs`);
   }
+  if (settings.difficulty && settings.difficulty !== 'standard') {
+    const diffLabels: Record<NonNullable<RoomSettings['difficulty']>, string> = {
+      easy: 'Easy',
+      standard: 'Standard',
+      hard: 'Hard',
+      random: 'Random',
+    };
+    parts.push(diffLabels[settings.difficulty]);
+  }
   if (settings.syllableDifficulty !== 'standard') {
     const sylLabels: Record<RoomSettings['syllableDifficulty'], string> = {
       easy: 'Common',
@@ -115,6 +128,7 @@ export function summarizeRoomConstraints(settings: RoomSettings): string {
       endings: 'Suffixes',
       'rare-blitz': 'Rare',
       'long-chunks': 'Chunks',
+      random: 'Random Syl',
     };
     parts.push(sylLabels[settings.syllableDifficulty]);
   }
@@ -133,6 +147,15 @@ export function summarizeRoomConstraints(settings: RoomSettings): string {
   if (settings.lifeRegainMode && settings.lifeRegainMode !== 'off') {
     parts.push('+Life');
   }
+  if (settings.wrongWordPenalty && settings.wrongWordPenalty !== 'retry') {
+    const penaltyLabels = {
+      retry: '',
+      'lose-life': 'Wrong -1♥',
+      'pass-turn': 'Wrong Pass',
+      'lose-life-pass': 'Wrong -1♥+Pass',
+    };
+    parts.push(penaltyLabels[settings.wrongWordPenalty]);
+  }
   return parts.length > 0 ? parts.join(' · ') : 'Classic';
 }
 
@@ -148,6 +171,7 @@ export type RoomService = {
     avatarId?: string,
     mode?: RoomMode,
     soloDefault?: boolean,
+    avatarUrl?: string,
   ): { lobby: Lobby; member: LobbyMember };
   findOpenPublicLobby(): Lobby | undefined;
   joinLobby(
@@ -156,6 +180,7 @@ export type RoomService = {
     socketId: string,
     nowMs: number,
     avatarId?: string,
+    avatarUrl?: string,
   ): { lobby: Lobby; member: LobbyMember; reclaimed: boolean } | { error: 'unknown-room' | 'room-full' };
   reclaimableMember(lobby: Lobby, nickname: string): LobbyMember | undefined;
   addBot(
@@ -315,14 +340,13 @@ export function createRoomService(): RoomService {
     const humans = members.filter((m) => !m.isBot);
     const connectedHumans = humans.filter((m) => m.socketId !== null);
     const botCount = members.length - humans.length;
-    const hasBots = botCount > 0;
     const host = lobby.members.get(lobby.hostId) ?? humans[0] ?? members[0];
     const existing = history.get(lobby.code);
 
     const item: SessionHistoryItem = {
       roomCode: lobby.code,
       roomMode: lobby.mode,
-      status: lobbies.has(lobby.code) && (humans.length > 0 || hasBots) ? 'active' : 'over',
+      status: lobbies.has(lobby.code) && connectedHumans.length > 0 ? 'active' : 'over',
       phase: lobby.phase,
       playerCount: members.length,
       humanCount: humans.length,
@@ -362,6 +386,7 @@ export function createRoomService(): RoomService {
     avatarId?: string,
     mode: RoomMode = 'private',
     soloDefault = false,
+    avatarUrl?: string,
   ): { lobby: Lobby; member: LobbyMember } {
     let code = generateRoomCode();
     while (lobbies.has(code) || history.has(code)) {
@@ -372,6 +397,7 @@ export function createRoomService(): RoomService {
       id: generateId('p'),
       nickname,
       ...(avatarId ? { avatarId } : {}),
+      ...(avatarUrl ? { avatarUrl } : {}),
       lives: STARTING_LIVES,
       isBot: false,
       ready: false,
@@ -392,6 +418,7 @@ export function createRoomService(): RoomService {
       createdAtMs: nowMs,
       lastActivityAtMs: nowMs,
       noConnectedHumansSinceMs: null,
+      reachedThreeHumansAtMs: null,
       settings: soloDefault
         ? {
             ...DEFAULT_ROOM_SETTINGS,
@@ -446,6 +473,7 @@ export function createRoomService(): RoomService {
     socketId: string,
     nowMs: number,
     avatarId?: string,
+    avatarUrl?: string,
   ): { lobby: Lobby; member: LobbyMember; reclaimed: boolean } | { error: 'unknown-room' | 'room-full' } {
     const normalizedCode = code.trim().toUpperCase();
     const lobby = lobbies.get(normalizedCode);
@@ -459,6 +487,9 @@ export function createRoomService(): RoomService {
       reclaim.nickname = nickname;
       if (avatarId) {
         reclaim.avatarId = avatarId;
+      }
+      if (avatarUrl) {
+        reclaim.avatarUrl = avatarUrl;
       }
       reclaim.leftMatch = false;
       reclaim.socketId = socketId;
@@ -495,6 +526,7 @@ export function createRoomService(): RoomService {
       id: generateId('p'),
       nickname,
       ...(avatarId ? { avatarId } : {}),
+      ...(avatarUrl ? { avatarUrl } : {}),
       lives: lobby.settings.livesPerPlayer,
       isBot: false,
       ready: false,
@@ -532,9 +564,8 @@ export function createRoomService(): RoomService {
     }
 
     const taken = new Set([...lobby.members.values()].map((m) => m.nickname));
-    const persona = pickGlobalBotPersona(taken);
-    const resolvedTierId = tierId ?? pickRandomBotTier();
-    const profile = getBotProfile(resolvedTierId);
+    const persona = pickGlobalBotPersona(taken, Math.random, tierId);
+    const profile = getBotProfile(persona.tierId);
 
     const member: LobbyMember = {
       id: generateId('p'),
@@ -547,6 +578,8 @@ export function createRoomService(): RoomService {
       botLevel: profile.tier.level,
       botRating: profile.tier.rating,
       botCountry: persona.country,
+      botPeakRound: persona.peakRound,
+      botTargetMaxScore: persona.targetMaxScore,
       ready: true,
       isHost: false,
       resumeToken: generateResumeToken(),
@@ -576,11 +609,23 @@ export function createRoomService(): RoomService {
     if (!member || !member.isBot || lobby.phase !== 'lobby') {
       return false;
     }
-    const profile = getBotProfile(tierId);
+    if (member.botTier === tierId) {
+      return true;
+    }
+    // Every bot name is permanently tied to its rank in the 100-bot roster.
+    // Changing rank swaps to an unused bot persona of the requested rank.
+    const taken = new Set([...lobby.members.values()].filter((m) => m.id !== playerId).map((m) => m.nickname));
+    const persona = pickGlobalBotPersona(taken, Math.random, tierId);
+    const profile = getBotProfile(persona.tierId);
+    member.nickname = persona.name;
+    member.avatarId = persona.avatarId;
+    member.botCountry = persona.country;
     member.botTier = profile.tier.id;
     member.botGradeLabel = profile.tier.label;
     member.botLevel = profile.tier.level;
     member.botRating = profile.tier.rating;
+    member.botPeakRound = persona.peakRound;
+    member.botTargetMaxScore = persona.targetMaxScore;
     lobby.lastActivityAtMs = nowMs;
     return true;
   }
@@ -925,30 +970,34 @@ export function createRoomService(): RoomService {
   }
 
   function listSessions(): SessionHistoryItem[] {
-    return [...history.values()].sort((a, b) => {
-      if (a.status !== b.status) return a.status === 'active' ? -1 : 1;
-      return b.sessionSeq - a.sessionSeq;
-    });
+    return [...history.values()]
+      .filter((item) => !(item.connectedHumanCount <= 0 && item.botCount > 0))
+      .sort((a, b) => {
+        if (a.status !== b.status) return a.status === 'active' ? -1 : 1;
+        return b.sessionSeq - a.sessionSeq;
+      });
   }
 
   function toSnapshot(lobby: Lobby): ClientSnapshot {
+    const disguiseBots = lobby.mode === 'public';
     const players: ClientPlayer[] = [...lobby.members.values()]
       .sort((a, b) => a.joinedAtMs - b.joinedAtMs || (a.id < b.id ? -1 : 1))
       .map((member) => ({
         id: member.id,
         nickname: member.nickname,
         ...(member.avatarId ? { avatarId: member.avatarId } : {}),
+        ...(member.avatarUrl ? { avatarUrl: member.avatarUrl } : {}),
         lives: member.lives,
         score: 0,
-        isBot: member.isBot,
-        ...(member.botTier ? { botTier: member.botTier } : {}),
-        ...(member.botGradeLabel ? { botGradeLabel: member.botGradeLabel } : {}),
-        ...(member.botLevel !== undefined ? { botLevel: member.botLevel } : {}),
-        ...(member.botRating !== undefined ? { botRating: member.botRating } : {}),
-        ...(member.botCountry ? { botCountry: member.botCountry } : {}),
+        isBot: disguiseBots ? false : member.isBot,
+        ...(!disguiseBots && member.botTier ? { botTier: member.botTier } : {}),
+        ...(!disguiseBots && member.botGradeLabel ? { botGradeLabel: member.botGradeLabel } : {}),
+        ...(!disguiseBots && member.botLevel !== undefined ? { botLevel: member.botLevel } : {}),
+        ...(!disguiseBots && member.botRating !== undefined ? { botRating: member.botRating } : {}),
+        ...(!disguiseBots && member.botCountry ? { botCountry: member.botCountry } : {}),
         connected: member.isBot ? true : member.socketId !== null,
         ready: member.ready,
-        isHost: member.id === lobby.hostId,
+        isHost: lobby.mode === 'public' ? false : member.id === lobby.hostId,
         ...(member.leftMatch ? { leftMatch: true } : {}),
       }));
 

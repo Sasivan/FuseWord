@@ -9,6 +9,7 @@ import {
   type FeedbackStatus,
 } from '../../lib/firebase.js';
 import { CustomSelect, type CustomSelectOption } from '../CustomSelect.js';
+import { pushNotification } from '../../lib/notifications.js';
 
 type AdminFeedbackScreenProps = {
   adminEmail: string;
@@ -40,7 +41,20 @@ export function AdminFeedbackScreen({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [draftStatuses, setDraftStatuses] = useState<Record<string, FeedbackStatus>>({});
   const [draftNotes, setDraftNotes] = useState<Record<string, string>>({});
-  const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [notice, setNoticeRaw] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const setNotice = useCallback((next: { kind: 'ok' | 'err'; text: string } | null) => {
+    setNoticeRaw(next);
+    if (next) {
+      pushNotification({
+        sender: 'system',
+        senderLabel: 'System',
+        kind: next.kind === 'err' ? 'error' : 'message',
+        tone: next.kind === 'err' ? 'error' : 'success',
+        title: next.kind === 'err' ? 'Admin error' : 'Admin',
+        detail: next.text,
+      });
+    }
+  }, []);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -61,7 +75,7 @@ export function AdminFeedbackScreen({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [setNotice]);
 
   useEffect(() => {
     let active = true;
@@ -87,7 +101,7 @@ export function AdminFeedbackScreen({
     return () => {
       active = false;
     };
-  }, []);
+  }, [setNotice]);
 
   const filteredItems = useMemo(() => {
     if (filter === 'all') return items;

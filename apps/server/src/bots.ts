@@ -10,49 +10,133 @@ export type GlobalBotPersona = {
   name: string;
   country: string;
   avatarId: string;
+  tierId: BotTierId;
+  peakRound: number;
+  targetMaxScore: number;
 };
 
 /**
- * International bot roster paired with pre-built DiceBear avatar IDs
- * from the app's 60-avatar catalog.
+ * Fixed roster of 100 unique bots paired with permanent rank tiers
+ * (Bronze..Legendary), avatar IDs from the 60-avatar catalog, round skill
+ * ceilings (peakRound), and max score targets (targetMaxScore).
+ * A bot's name and rank are permanently linked across all lobbies & sessions.
  */
 export const GLOBAL_BOT_PERSONAS: readonly GlobalBotPersona[] = [
-  { name: 'Aarav', country: 'India', avatarId: 'adv-01' },
-  { name: 'Mei-Lin', country: 'China', avatarId: 'lor-02' },
-  { name: 'Mateo', country: 'Mexico', avatarId: 'adv-03' },
-  { name: 'Amara', country: 'Nigeria', avatarId: 'not-04' },
-  { name: 'Kenji', country: 'Japan', avatarId: 'pix-05' },
-  { name: 'Sofia', country: 'Spain', avatarId: 'lor-06' },
-  { name: 'Tariq', country: 'Egypt', avatarId: 'adv-07' },
-  { name: 'Freya', country: 'Sweden', avatarId: 'not-08' },
-  { name: 'Chidi', country: 'Ghana', avatarId: 'thm-09' },
-  { name: 'Nadia', country: 'Morocco', avatarId: 'lor-10' },
-  { name: 'Lucas', country: 'Brazil', avatarId: 'adv-02' },
-  { name: 'Priya', country: 'India', avatarId: 'lor-01' },
-  { name: 'Yuna', country: 'South Korea', avatarId: 'pix-03' },
-  { name: 'Omar', country: 'Jordan', avatarId: 'not-02' },
-  { name: 'Elena', country: 'Greece', avatarId: 'lor-04' },
-  { name: 'Diego', country: 'Argentina', avatarId: 'adv-05' },
-  { name: 'Zara', country: 'Pakistan', avatarId: 'not-06' },
-  { name: 'Henrik', country: 'Norway', avatarId: 'thm-07' },
-  { name: 'Ananya', country: 'India', avatarId: 'lor-08' },
-  { name: 'Noah', country: 'Canada', avatarId: 'adv-09' },
-  { name: 'Chloe', country: 'France', avatarId: 'not-10' },
-  { name: 'Rafael', country: 'Portugal', avatarId: 'pix-01' },
-  { name: 'Hana', country: 'Japan', avatarId: 'lor-03' },
-  { name: 'Tarek', country: 'Lebanon', avatarId: 'adv-04' },
-  { name: 'Kofi', country: 'Kenya', avatarId: 'thm-05' },
-  { name: 'Mila', country: 'Poland', avatarId: 'lor-05' },
-  { name: 'Linh', country: 'Vietnam', avatarId: 'pix-06' },
-  { name: 'Liam', country: 'Ireland', avatarId: 'adv-06' },
-  { name: 'Amina', country: 'Tanzania', avatarId: 'not-07' },
-  { name: 'Emre', country: 'Turkey', avatarId: 'thm-08' },
-  { name: 'Isla', country: 'Australia', avatarId: 'lor-09' },
-  { name: 'Benoit', country: 'Belgium', avatarId: 'pix-08' },
-  { name: 'Sora', country: 'Japan', avatarId: 'not-09' },
-  { name: 'Camila', country: 'Colombia', avatarId: 'lor-07' },
-  { name: 'Nikhil', country: 'India', avatarId: 'adv-08' },
-  { name: 'Aino', country: 'Finland', avatarId: 'pix-10' },
+  // Bronze (spark) — 12 bots | peakRound 3–6 | targetMaxScore 1400–2600
+  { name: 'Rohan', country: 'India', avatarId: 'adv-01', tierId: 'spark', peakRound: 3, targetMaxScore: 1450 },
+  { name: 'Toby', country: 'Australia', avatarId: 'thm-01', tierId: 'spark', peakRound: 4, targetMaxScore: 1620 },
+  { name: 'Mina', country: 'South Korea', avatarId: 'lor-01', tierId: 'spark', peakRound: 4, targetMaxScore: 1750 },
+  { name: 'Paco', country: 'Mexico', avatarId: 'pix-01', tierId: 'spark', peakRound: 3, targetMaxScore: 1520 },
+  { name: 'Bela', country: 'Hungary', avatarId: 'not-01', tierId: 'spark', peakRound: 5, targetMaxScore: 1980 },
+  { name: 'Kiki', country: 'Japan', avatarId: 'lor-02', tierId: 'spark', peakRound: 4, targetMaxScore: 1840 },
+  { name: 'Samir', country: 'Tunisia', avatarId: 'adv-02', tierId: 'spark', peakRound: 5, targetMaxScore: 2150 },
+  { name: 'Nora', country: 'Denmark', avatarId: 'not-02', tierId: 'spark', peakRound: 6, targetMaxScore: 2420 },
+  { name: 'Davi', country: 'Brazil', avatarId: 'pix-02', tierId: 'spark', peakRound: 5, targetMaxScore: 2050 },
+  { name: 'Lulu', country: 'Thailand', avatarId: 'thm-02', tierId: 'spark', peakRound: 4, targetMaxScore: 1690 },
+  { name: 'Oskar', country: 'Austria', avatarId: 'adv-03', tierId: 'spark', peakRound: 6, targetMaxScore: 2560 },
+  { name: 'Gita', country: 'Indonesia', avatarId: 'lor-03', tierId: 'spark', peakRound: 5, targetMaxScore: 2290 },
+
+  // Silver (ember) — 13 bots | peakRound 5–8 | targetMaxScore 2400–3700
+  { name: 'Chidi', country: 'Ghana', avatarId: 'thm-09', tierId: 'ember', peakRound: 5, targetMaxScore: 2450 },
+  { name: 'Mei-Lin', country: 'China', avatarId: 'lor-04', tierId: 'ember', peakRound: 6, targetMaxScore: 2780 },
+  { name: 'Mateo', country: 'Mexico', avatarId: 'adv-04', tierId: 'ember', peakRound: 6, targetMaxScore: 2890 },
+  { name: 'Aino', country: 'Finland', avatarId: 'pix-10', tierId: 'ember', peakRound: 7, targetMaxScore: 3120 },
+  { name: 'Yusuf', country: 'Morocco', avatarId: 'not-03', tierId: 'ember', peakRound: 5, targetMaxScore: 2560 },
+  { name: 'Tessa', country: 'Canada', avatarId: 'lor-05', tierId: 'ember', peakRound: 7, targetMaxScore: 3260 },
+  { name: 'Ivan', country: 'Serbia', avatarId: 'adv-05', tierId: 'ember', peakRound: 6, targetMaxScore: 2940 },
+  { name: 'Sana', country: 'Pakistan', avatarId: 'not-04', tierId: 'ember', peakRound: 8, targetMaxScore: 3580 },
+  { name: 'Kofi', country: 'Kenya', avatarId: 'thm-05', tierId: 'ember', peakRound: 6, targetMaxScore: 2710 },
+  { name: 'Hugo', country: 'France', avatarId: 'pix-03', tierId: 'ember', peakRound: 7, targetMaxScore: 3340 },
+  { name: 'Nia', country: 'Tanzania', avatarId: 'lor-06', tierId: 'ember', peakRound: 5, targetMaxScore: 2630 },
+  { name: 'Leo', country: 'Italy', avatarId: 'adv-06', tierId: 'ember', peakRound: 8, targetMaxScore: 3690 },
+  { name: 'Maya', country: 'Israel', avatarId: 'not-05', tierId: 'ember', peakRound: 7, targetMaxScore: 3080 },
+
+  // Gold (wick) — 13 bots | peakRound 7–11 | targetMaxScore 3400–4900
+  { name: 'Hana', country: 'Japan', avatarId: 'lor-07', tierId: 'wick', peakRound: 8, targetMaxScore: 3720 },
+  { name: 'Sofia', country: 'Spain', avatarId: 'lor-08', tierId: 'wick', peakRound: 9, targetMaxScore: 4120 },
+  { name: 'Aarav', country: 'India', avatarId: 'adv-07', tierId: 'wick', peakRound: 7, targetMaxScore: 3480 },
+  { name: 'Omar', country: 'Jordan', avatarId: 'not-06', tierId: 'wick', peakRound: 8, targetMaxScore: 3890 },
+  { name: 'Mila', country: 'Poland', avatarId: 'lor-09', tierId: 'wick', peakRound: 10, targetMaxScore: 4460 },
+  { name: 'Diego', country: 'Argentina', avatarId: 'adv-08', tierId: 'wick', peakRound: 9, targetMaxScore: 4230 },
+  { name: 'Linh', country: 'Vietnam', avatarId: 'pix-06', tierId: 'wick', peakRound: 8, targetMaxScore: 3960 },
+  { name: 'Bram', country: 'Netherlands', avatarId: 'not-07', tierId: 'wick', peakRound: 10, targetMaxScore: 4590 },
+  { name: 'Zoe', country: 'Greece', avatarId: 'thm-03', tierId: 'wick', peakRound: 7, targetMaxScore: 3590 },
+  { name: 'Emre', country: 'Turkey', avatarId: 'thm-08', tierId: 'wick', peakRound: 11, targetMaxScore: 4840 },
+  { name: 'Clara', country: 'Portugal', avatarId: 'lor-10', tierId: 'wick', peakRound: 9, targetMaxScore: 4310 },
+  { name: 'Femi', country: 'Nigeria', avatarId: 'pix-04', tierId: 'wick', peakRound: 10, targetMaxScore: 4680 },
+  { name: 'Rory', country: 'Ireland', avatarId: 'adv-09', tierId: 'wick', peakRound: 11, targetMaxScore: 4890 },
+
+  // Platinum (flare) — 13 bots | peakRound 10–14 | targetMaxScore 4600–6100
+  { name: 'Lucas', country: 'Brazil', avatarId: 'adv-10', tierId: 'flare', peakRound: 11, targetMaxScore: 4950 },
+  { name: 'Priya', country: 'India', avatarId: 'lor-01', tierId: 'flare', peakRound: 12, targetMaxScore: 5280 },
+  { name: 'Tariq', country: 'Egypt', avatarId: 'not-08', tierId: 'flare', peakRound: 10, targetMaxScore: 4680 },
+  { name: 'Freya', country: 'Sweden', avatarId: 'not-09', tierId: 'flare', peakRound: 13, targetMaxScore: 5640 },
+  { name: 'Kenji', country: 'Japan', avatarId: 'pix-05', tierId: 'flare', peakRound: 12, targetMaxScore: 5390 },
+  { name: 'Isla', country: 'Australia', avatarId: 'thm-04', tierId: 'flare', peakRound: 11, targetMaxScore: 5060 },
+  { name: 'Tarek', country: 'Lebanon', avatarId: 'adv-01', tierId: 'flare', peakRound: 13, targetMaxScore: 5790 },
+  { name: 'Camila', country: 'Colombia', avatarId: 'lor-02', tierId: 'flare', peakRound: 12, targetMaxScore: 5470 },
+  { name: 'Juno', country: 'Singapore', avatarId: 'pix-07', tierId: 'flare', peakRound: 14, targetMaxScore: 6040 },
+  { name: 'Amina', country: 'Tanzania', avatarId: 'not-10', tierId: 'flare', peakRound: 10, targetMaxScore: 4810 },
+  { name: 'Marco', country: 'Chile', avatarId: 'thm-06', tierId: 'flare', peakRound: 13, targetMaxScore: 5880 },
+  { name: 'Ines', country: 'Spain', avatarId: 'lor-03', tierId: 'flare', peakRound: 11, targetMaxScore: 5150 },
+  { name: 'Pavel', country: 'Czechia', avatarId: 'adv-02', tierId: 'flare', peakRound: 14, targetMaxScore: 6090 },
+
+  // Diamond (blaze) — 13 bots | peakRound 13–18 | targetMaxScore 5800–7300
+  { name: 'Amara', country: 'Nigeria', avatarId: 'not-01', tierId: 'blaze', peakRound: 14, targetMaxScore: 6180 },
+  { name: 'Yuna', country: 'South Korea', avatarId: 'pix-08', tierId: 'blaze', peakRound: 15, targetMaxScore: 6490 },
+  { name: 'Liam', country: 'Ireland', avatarId: 'adv-03', tierId: 'blaze', peakRound: 13, targetMaxScore: 5920 },
+  { name: 'Elena', country: 'Greece', avatarId: 'lor-04', tierId: 'blaze', peakRound: 16, targetMaxScore: 6780 },
+  { name: 'Zara', country: 'Pakistan', avatarId: 'not-02', tierId: 'blaze', peakRound: 15, targetMaxScore: 6560 },
+  { name: 'Ananya', country: 'India', avatarId: 'lor-05', tierId: 'blaze', peakRound: 17, targetMaxScore: 7040 },
+  { name: 'Chloe', country: 'France', avatarId: 'not-03', tierId: 'blaze', peakRound: 14, targetMaxScore: 6290 },
+  { name: 'Sora', country: 'Japan', avatarId: 'thm-07', tierId: 'blaze', peakRound: 16, targetMaxScore: 6850 },
+  { name: 'Dev', country: 'India', avatarId: 'pix-09', tierId: 'blaze', peakRound: 18, targetMaxScore: 7260 },
+  { name: 'Nadia', country: 'Morocco', avatarId: 'lor-06', tierId: 'blaze', peakRound: 15, targetMaxScore: 6620 },
+  { name: 'Anton', country: 'Germany', avatarId: 'adv-04', tierId: 'blaze', peakRound: 17, targetMaxScore: 7120 },
+  { name: 'Kira', country: 'Ukraine', avatarId: 'thm-10', tierId: 'blaze', peakRound: 16, targetMaxScore: 6910 },
+  { name: 'Jonas', country: 'Denmark', avatarId: 'pix-01', tierId: 'blaze', peakRound: 18, targetMaxScore: 7290 },
+
+  // Crown (pyro) — 12 bots | peakRound 16–22 | targetMaxScore 7000–8300
+  { name: 'Benoit', country: 'Belgium', avatarId: 'pix-02', tierId: 'pyro', peakRound: 18, targetMaxScore: 7480 },
+  { name: 'Vikram', country: 'India', avatarId: 'adv-05', tierId: 'pyro', peakRound: 19, targetMaxScore: 7690 },
+  { name: 'Vera', country: 'Russia', avatarId: 'lor-07', tierId: 'pyro', peakRound: 17, targetMaxScore: 7210 },
+  { name: 'Caleb', country: 'USA', avatarId: 'not-04', tierId: 'pyro', peakRound: 20, targetMaxScore: 7940 },
+  { name: 'Leila', country: 'Iran', avatarId: 'lor-08', tierId: 'pyro', peakRound: 18, targetMaxScore: 7560 },
+  { name: 'Tomas', country: 'Slovakia', avatarId: 'adv-06', tierId: 'pyro', peakRound: 21, targetMaxScore: 8120 },
+  { name: 'Hao', country: 'China', avatarId: 'pix-03', tierId: 'pyro', peakRound: 19, targetMaxScore: 7780 },
+  { name: 'Astrid', country: 'Norway', avatarId: 'not-05', tierId: 'pyro', peakRound: 22, targetMaxScore: 8260 },
+  { name: 'Rami', country: 'Jordan', avatarId: 'thm-01', tierId: 'pyro', peakRound: 16, targetMaxScore: 7060 },
+  { name: 'Iris', country: 'Netherlands', avatarId: 'lor-09', tierId: 'pyro', peakRound: 20, targetMaxScore: 7890 },
+  { name: 'Andre', country: 'Switzerland', avatarId: 'adv-07', tierId: 'pyro', peakRound: 21, targetMaxScore: 8180 },
+  { name: 'Yuki', country: 'Japan', avatarId: 'pix-04', tierId: 'pyro', peakRound: 19, targetMaxScore: 7640 },
+
+  // Ace (nova) — 12 bots | peakRound 19–26 | targetMaxScore 8000–9100
+  { name: 'Noah', country: 'Canada', avatarId: 'adv-08', tierId: 'nova', peakRound: 21, targetMaxScore: 8360 },
+  { name: 'Rafael', country: 'Portugal', avatarId: 'pix-05', tierId: 'nova', peakRound: 22, targetMaxScore: 8540 },
+  { name: 'Sienna', country: 'UK', avatarId: 'lor-10', tierId: 'nova', peakRound: 20, targetMaxScore: 8190 },
+  { name: 'Kaito', country: 'Japan', avatarId: 'not-06', tierId: 'nova', peakRound: 24, targetMaxScore: 8820 },
+  { name: 'Meera', country: 'India', avatarId: 'lor-01', tierId: 'nova', peakRound: 23, targetMaxScore: 8670 },
+  { name: 'Felix', country: 'Germany', avatarId: 'adv-09', tierId: 'nova', peakRound: 21, targetMaxScore: 8420 },
+  { name: 'Dalia', country: 'Egypt', avatarId: 'not-07', tierId: 'nova', peakRound: 25, targetMaxScore: 8960 },
+  { name: 'Mateja', country: 'Croatia', avatarId: 'pix-06', tierId: 'nova', peakRound: 22, targetMaxScore: 8580 },
+  { name: 'Gael', country: 'Mexico', avatarId: 'thm-02', tierId: 'nova', peakRound: 24, targetMaxScore: 8890 },
+  { name: 'Lina', country: 'Sweden', avatarId: 'lor-02', tierId: 'nova', peakRound: 19, targetMaxScore: 8080 },
+  { name: 'Ezra', country: 'USA', avatarId: 'adv-10', tierId: 'nova', peakRound: 26, targetMaxScore: 9070 },
+  { name: 'Talia', country: 'New Zealand', avatarId: 'thm-03', tierId: 'nova', peakRound: 23, targetMaxScore: 8740 },
+
+  // Legendary (apex) — 12 bots | peakRound 22–30 | targetMaxScore 8900–9950
+  { name: 'Henrik', country: 'Norway', avatarId: 'thm-07', tierId: 'apex', peakRound: 26, targetMaxScore: 9480 },
+  { name: 'Nikhil', country: 'India', avatarId: 'adv-01', tierId: 'apex', peakRound: 27, targetMaxScore: 9620 },
+  { name: 'Aurelia', country: 'Romania', avatarId: 'lor-03', tierId: 'apex', peakRound: 24, targetMaxScore: 9240 },
+  { name: 'Dante', country: 'Italy', avatarId: 'pix-07', tierId: 'apex', peakRound: 28, targetMaxScore: 9740 },
+  { name: 'Kaelen', country: 'Ireland', avatarId: 'not-08', tierId: 'apex', peakRound: 25, targetMaxScore: 9380 },
+  { name: 'Soren', country: 'Denmark', avatarId: 'adv-02', tierId: 'apex', peakRound: 29, targetMaxScore: 9850 },
+  { name: 'Rina', country: 'Japan', avatarId: 'lor-04', tierId: 'apex', peakRound: 26, targetMaxScore: 9520 },
+  { name: 'Arjun', country: 'India', avatarId: 'pix-08', tierId: 'apex', peakRound: 30, targetMaxScore: 9940 },
+  { name: 'Valeria', country: 'Colombia', avatarId: 'not-09', tierId: 'apex', peakRound: 23, targetMaxScore: 9120 },
+  { name: 'Zane', country: 'South Africa', avatarId: 'thm-04', tierId: 'apex', peakRound: 28, targetMaxScore: 9790 },
+  { name: 'Elina', country: 'Finland', avatarId: 'lor-05', tierId: 'apex', peakRound: 25, targetMaxScore: 9410 },
+  { name: 'Cyrus', country: 'Iran', avatarId: 'bot-01', tierId: 'apex', peakRound: 30, targetMaxScore: 9950 },
 ];
 
 export type BotIntelligenceProfile = {
@@ -170,8 +254,8 @@ export function createInitialBotMatchRating(
   baseRating: number,
   random: RandomSource = Math.random,
 ): number {
-  const jitter = Math.round((random() - 0.5) * 160);
-  return Math.max(450, Math.min(2750, Math.round(baseRating + jitter)));
+  const jitter = Math.round((random() - 0.5) * 400);
+  return Math.max(400, Math.min(9900, Math.round(baseRating + jitter)));
 }
 
 export type BotPerformanceOutcome =
@@ -188,16 +272,16 @@ export function adjustBotMatchRating(
 ): number {
   let delta = 0;
   if (outcome === 'word-fast') {
-    delta = 25 + Math.floor(random() * 45);
+    delta = 70 + Math.floor(random() * 110);
   } else if (outcome === 'word-normal') {
-    delta = Math.round((random() - 0.3) * 32);
+    delta = Math.round((random() - 0.3) * 80);
   } else if (outcome === 'stumble') {
-    delta = -(35 + Math.floor(random() * 45));
+    delta = -(90 + Math.floor(random() * 110));
   } else if (outcome === 'explosion') {
-    delta = -(55 + Math.floor(random() * 65));
+    delta = -(140 + Math.floor(random() * 160));
   }
-  const minFloor = Math.max(450, baseRating - 360);
-  const maxCeil = Math.min(2750, baseRating + 360);
+  const minFloor = Math.max(400, baseRating - 650);
+  const maxCeil = Math.min(9900, baseRating + 650);
   return Math.max(minFloor, Math.min(maxCeil, Math.round(currentRating + delta)));
 }
 
@@ -222,7 +306,7 @@ export function effectiveProfileForRating(
     }
   }
 
-  const ratio = Math.max(-1, Math.min(1, (liveRating - nearest.tier.rating) / 300));
+  const ratio = Math.max(-1, Math.min(1, (liveRating - nearest.tier.rating) / 650));
   const speedShift = Math.round(ratio * -240);
   const minDelayMs = Math.max(680, nearest.minDelayMs + speedShift);
   const maxDelayMs = Math.max(minDelayMs + 500, nearest.maxDelayMs + speedShift);
@@ -246,13 +330,18 @@ export function pickRandomBotTier(random: RandomSource = Math.random): BotTierId
 export function pickGlobalBotPersona(
   takenNames: ReadonlySet<string>,
   random: RandomSource = Math.random,
+  preferredTierId?: BotTierId,
 ): GlobalBotPersona {
-  const available = GLOBAL_BOT_PERSONAS.filter((p) => !takenNames.has(p.name));
+  const pool = preferredTierId
+    ? GLOBAL_BOT_PERSONAS.filter((p) => p.tierId === preferredTierId)
+    : GLOBAL_BOT_PERSONAS;
+  const effectivePool = pool.length > 0 ? pool : GLOBAL_BOT_PERSONAS;
+  const available = effectivePool.filter((p) => !takenNames.has(p.name));
   if (available.length > 0) {
     const idx = Math.floor(random() * available.length);
     return available[Math.min(idx, available.length - 1)];
   }
-  const base = GLOBAL_BOT_PERSONAS[Math.floor(random() * GLOBAL_BOT_PERSONAS.length)];
+  const base = effectivePool[Math.floor(random() * effectivePool.length)];
   let suffix = 2;
   while (takenNames.has(`${base.name} ${suffix}`)) {
     suffix += 1;
@@ -658,21 +747,52 @@ export function pickBotWordForTier(
   return null;
 }
 
+export type BotCurveContext = {
+  currentRound: number;
+  currentScore: number;
+  peakRound?: number;
+  targetMaxScore?: number;
+};
+
 export function computeTieredBotDelayMs(
   tierId: BotTierId | undefined,
   remainingFuseMs: number,
   random: RandomSource,
   liveRating?: number,
+  curve?: BotCurveContext,
 ): number {
   const profile = effectiveProfileForRating(tierId, liveRating);
   const safeRemaining = Math.max(900, remainingFuseMs);
 
-  if (random() < profile.stumbleChance) {
+  let effectiveStumble = profile.stumbleChance;
+  let paceMultiplier = 1;
+
+  if (curve) {
+    const peakRound = curve.peakRound ?? profile.tier.level * 3 + 2;
+    const targetMaxScore = curve.targetMaxScore ?? Math.min(9900, profile.tier.rating + 900);
+    // Past the bot's peak round, it begins losing consistency organically.
+    if (curve.currentRound > peakRound) {
+      const roundsOver = curve.currentRound - peakRound;
+      effectiveStumble = Math.min(0.78, effectiveStumble + roundsOver * 0.065);
+      paceMultiplier += Math.min(0.65, roundsOver * 0.07);
+    }
+    // Keep each bot performing randomly near its own target score curve.
+    const expectedScoreByRound = targetMaxScore * Math.min(1, Math.max(0.15, curve.currentRound / Math.max(6, peakRound + 6)));
+    if (curve.currentScore > expectedScoreByRound * 1.08) {
+      effectiveStumble = Math.min(0.8, effectiveStumble + 0.14);
+      paceMultiplier += 0.2;
+    } else if (curve.currentScore < expectedScoreByRound * 0.72 && curve.currentRound <= peakRound) {
+      effectiveStumble = Math.max(0.02, effectiveStumble - 0.06);
+      paceMultiplier = Math.max(0.75, paceMultiplier - 0.12);
+    }
+  }
+
+  if (random() < effectiveStumble) {
     return safeRemaining + 600;
   }
 
   const span = Math.max(200, profile.maxDelayMs - profile.minDelayMs);
-  const desired = profile.minDelayMs + Math.floor(random() * span);
+  const desired = Math.round((profile.minDelayMs + Math.floor(random() * span)) * paceMultiplier);
   const maxSafe = Math.max(700, Math.floor(safeRemaining * 0.78));
   return Math.min(desired, maxSafe);
 }

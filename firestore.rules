@@ -353,6 +353,224 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidMatchArchive(data, userId, matchId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'playedAt',
+          'roomCode',
+          'roomMode',
+          'score',
+          'won',
+          'inProgress',
+          'myPlayerId',
+          'summaryJson',
+          'snapshotJson',
+          'wordLogJson',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'playedAt',
+          'roomCode',
+          'roomMode',
+          'score',
+          'won',
+          'inProgress',
+          'myPlayerId',
+          'summaryJson',
+          'snapshotJson',
+          'wordLogJson',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == matchId
+        && isValidId(data.id)
+        && data.ownerUid is string
+        && data.ownerUid == userId
+        && data.ownerUid == request.auth.uid
+        && isValidId(data.ownerUid)
+        && (data.playedAt is int || data.playedAt is float)
+        && data.playedAt >= 0
+        && data.playedAt <= 4102444800000
+        && data.roomCode is string
+        && data.roomCode.size() >= 1
+        && data.roomCode.size() <= 16
+        && data.roomCode.matches('^[A-Z0-9]+$')
+        && data.roomMode in ['private', 'public']
+        && data.score is int
+        && data.score >= 0
+        && data.score <= 10000000
+        && data.won is bool
+        && data.inProgress is bool
+        && data.myPlayerId is string
+        && data.myPlayerId.size() <= 128
+        && data.summaryJson is string
+        && data.summaryJson.size() >= 2
+        && data.summaryJson.size() <= 8000
+        && data.snapshotJson is string
+        && data.snapshotJson.size() >= 2
+        && data.snapshotJson.size() <= 120000
+        && data.wordLogJson is string
+        && data.wordLogJson.size() >= 2
+        && data.wordLogJson.size() <= 120000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRulePreset(data, userId, presetId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'name',
+          'patch',
+          'savedAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'name',
+          'patch',
+          'savedAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == presetId
+        && isValidId(data.id)
+        && data.ownerUid is string
+        && data.ownerUid == userId
+        && data.ownerUid == request.auth.uid
+        && isValidId(data.ownerUid)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 24
+        && data.patch is map
+        && data.patch.keys().hasAll([
+          'livesPerPlayer',
+          'minWordLength',
+          'wordLengthMode',
+          'fuseSpeed',
+          'syllableDifficulty',
+          'wordConstraint',
+          'lifeRegainMode',
+          'maxRounds',
+          'matchTimeMs',
+          'timeoutDestination',
+          'wrongWordPenalty'
+        ])
+        && data.patch.keys().hasOnly([
+          'livesPerPlayer',
+          'minWordLength',
+          'wordLengthMode',
+          'fuseSpeed',
+          'syllableDifficulty',
+          'wordConstraint',
+          'lifeRegainMode',
+          'maxRounds',
+          'matchTimeMs',
+          'timeoutDestination',
+          'wrongWordPenalty'
+        ])
+        && data.patch.livesPerPlayer is int
+        && data.patch.livesPerPlayer >= 1
+        && data.patch.livesPerPlayer <= 5
+        && data.patch.minWordLength is int
+        && data.patch.minWordLength >= 3
+        && data.patch.minWordLength <= 8
+        && data.patch.wordLengthMode is string
+        && data.patch.wordLengthMode.size() <= 32
+        && data.patch.fuseSpeed is string
+        && data.patch.fuseSpeed.size() <= 32
+        && data.patch.syllableDifficulty is string
+        && data.patch.syllableDifficulty.size() <= 32
+        && data.patch.wordConstraint is string
+        && data.patch.wordConstraint.size() <= 40
+        && data.patch.lifeRegainMode is string
+        && data.patch.lifeRegainMode.size() <= 32
+        && (data.patch.maxRounds == null || (data.patch.maxRounds is int && data.patch.maxRounds >= 1 && data.patch.maxRounds <= 100))
+        && (data.patch.matchTimeMs == null || (data.patch.matchTimeMs is int && data.patch.matchTimeMs >= 60000 && data.patch.matchTimeMs <= 3600000))
+        && data.patch.timeoutDestination is string
+        && data.patch.timeoutDestination.size() <= 32
+        && data.patch.wrongWordPenalty is string
+        && data.patch.wrongWordPenalty.size() <= 32
+        && (data.savedAtMs is int || data.savedAtMs is float)
+        && data.savedAtMs >= 0
+        && data.savedAtMs <= 4102444800000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicMatchSummary(data, userId, matchId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'playedAt',
+          'roomCode',
+          'roomMode',
+          'score',
+          'won',
+          'rank',
+          'totalPlayers',
+          'botCount',
+          'rounds',
+          'durationSec',
+          'wordsPlayed',
+          'constraints',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'playedAt',
+          'roomCode',
+          'roomMode',
+          'score',
+          'won',
+          'rank',
+          'totalPlayers',
+          'botCount',
+          'rounds',
+          'durationSec',
+          'wordsPlayed',
+          'constraints',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string && data.id == matchId
+        && data.ownerUid is string && data.ownerUid == userId
+        && data.playedAt is number && data.playedAt >= 0 && data.playedAt <= 4102444800000
+        && data.roomCode is string && data.roomCode.size() >= 1 && data.roomCode.size() <= 16
+        && data.roomMode is string && data.roomMode in ['public', 'private']
+        && data.score is number && data.score >= 0 && data.score <= 10000000
+        && data.won is bool
+        && data.rank is number && data.rank >= 1 && data.rank <= 16
+        && data.totalPlayers is number && data.totalPlayers >= 1 && data.totalPlayers <= 16
+        && data.botCount is number && data.botCount >= 0 && data.botCount <= 16
+        && data.rounds is number && data.rounds >= 0 && data.rounds <= 500
+        && data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 86400
+        && data.wordsPlayed is number && data.wordsPlayed >= 0 && data.wordsPlayed <= 2000
+        && data.constraints is string && data.constraints.size() <= 160
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicFriendLink(data, userId, friendUid) {
+      return data.keys().hasAll(['ownerUid', 'friendUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'friendUid', 'createdAt', 'updatedAt'])
+        && data.ownerUid is string && data.ownerUid == userId
+        && data.friendUid is string && data.friendUid == friendUid
+        && data.friendUid != userId
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
       allow list: if false;
@@ -392,10 +610,101 @@ service cloud.firestore {
         );
 
       allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+
+      match /matchHistory/{matchId} {
+        allow get: if isValidId(userId)
+          && isValidId(matchId)
+          && isOwner(userId)
+          && (resource == null || existing().ownerUid == request.auth.uid)
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow list: if isOwner(userId)
+          && resource.data.ownerUid == request.auth.uid;
+
+        allow create: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(matchId)
+          && isOwner(userId)
+          && isValidMatchArchive(incoming(), userId, matchId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(matchId)
+          && isOwner(userId)
+          && isValidMatchArchive(incoming(), userId, matchId)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'playedAt',
+            'score',
+            'won',
+            'inProgress',
+            'myPlayerId',
+            'summaryJson',
+            'snapshotJson',
+            'wordLogJson',
+            'updatedAt'
+          ]);
+
+        allow delete: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(matchId)
+          && isOwner(userId)
+          && existing().ownerUid == request.auth.uid;
+      }
+
+      match /rulePresets/{presetId} {
+        allow get: if isValidId(userId)
+          && isValidId(presetId)
+          && isOwner(userId)
+          && (resource == null || existing().ownerUid == request.auth.uid)
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow list: if isOwner(userId)
+          && resource.data.ownerUid == request.auth.uid;
+
+        allow create: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(presetId)
+          && isOwner(userId)
+          && isValidRulePreset(incoming(), userId, presetId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(presetId)
+          && isOwner(userId)
+          && isValidRulePreset(incoming(), userId, presetId)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'patch',
+            'savedAtMs',
+            'updatedAt'
+          ]);
+
+        allow delete: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(presetId)
+          && isOwner(userId)
+          && existing().ownerUid == request.auth.uid;
+      }
     }
 
     match /publicProfiles/{userId} {
-      allow get: if isValidId(userId) && isSignedIn() && existing().isPublic == true;
+      allow get: if isValidId(userId) && isSignedIn() && (isOwner(userId) || existing().isPublic == true);
       allow list: if isSignedIn() && resource.data.isPublic == true;
 
       allow create: if isVerifiedUser()
@@ -411,35 +720,95 @@ service cloud.firestore {
         && isValidPublicProfile(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
+        && incoming().isPublic == existing().isPublic
         && incoming().updatedAt == request.time
-        && (
-          // Action: Edit public identity or bio
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'displayName',
-            'displayNameLower',
-            'avatarId',
-            'bio',
-            'favoriteMode',
-            'updatedAt'
-          ])
-          ||
-          // Action: Sync completed match stats
-          (
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'bestScore',
-              'totalScore',
-              'matchesPlayed',
-              'wins',
-              'updatedAt'
-            ])
-            && incoming().bestScore >= existing().bestScore
-            && incoming().totalScore >= existing().totalScore
-            && incoming().matchesPlayed >= existing().matchesPlayed
-            && incoming().wins >= existing().wins
-          )
-        );
+        && incoming().bestScore >= existing().bestScore
+        && incoming().totalScore >= existing().totalScore
+        && incoming().matchesPlayed >= existing().matchesPlayed
+        && incoming().wins >= existing().wins
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'displayNameLower',
+          'avatarId',
+          'bio',
+          'favoriteMode',
+          'bestScore',
+          'totalScore',
+          'matchesPlayed',
+          'wins',
+          'updatedAt'
+        ]);
 
       allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+
+      match /matchHistory/{matchId} {
+        allow get: if isValidId(userId)
+          && isValidId(matchId)
+          && isSignedIn()
+          && existing().ownerUid == userId;
+
+        allow list: if isValidId(userId)
+          && isSignedIn()
+          && resource.data.ownerUid == userId;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(matchId)
+          && isOwner(userId)
+          && isValidPublicMatchSummary(incoming(), userId, matchId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(matchId)
+          && isOwner(userId)
+          && isValidPublicMatchSummary(incoming(), userId, matchId)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(matchId)
+          && isOwner(userId);
+      }
+
+      match /friends/{friendUid} {
+        allow get: if isValidId(userId)
+          && isValidId(friendUid)
+          && isSignedIn()
+          && existing().ownerUid == userId;
+
+        allow list: if isValidId(userId)
+          && isSignedIn()
+          && resource.data.ownerUid == userId;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(friendUid)
+          && isOwner(userId)
+          && isValidPublicFriendLink(incoming(), userId, friendUid)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/publicProfiles/$(friendUid));
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(friendUid)
+          && isOwner(userId)
+          && isValidPublicFriendLink(incoming(), userId, friendUid)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().friendUid == existing().friendUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(friendUid)
+          && isOwner(userId);
+      }
     }
 
     match /friendRequests/{requestId} {

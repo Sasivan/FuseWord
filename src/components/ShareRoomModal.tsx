@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
-  Link2,
   Search,
   Send,
   UserPlus,
@@ -17,21 +16,24 @@ import {
   type SocialState,
 } from '../lib/social.js';
 import type { ProfileModalTarget } from './PlayerProfileModal.js';
+import { pushNotification } from '../lib/notifications.js';
 
 export type InviteFriendsSharedProps = {
   roomCode?: string | null;
   myUid?: string | null;
   myName?: string;
   myAvatarId?: string;
+  isSignedIn?: boolean;
   social?: SocialState;
   onRefreshSocial?: () => Promise<void> | void;
   onInviteToLobby?: (targetUid: string, targetName: string) => Promise<void> | void;
   onOpenPlayerModal?: (target: ProfileModalTarget) => void;
+  onRequestSignIn?: () => void;
 };
 
 type ShareRoomModalProps = InviteFriendsSharedProps & {
   open: boolean;
-  roomCode: string;
+  roomCode?: string | null;
   onClose: () => void;
 };
 
@@ -48,20 +50,37 @@ export function InviteFriendsPanel({
   myUid = null,
   myName = 'Player',
   myAvatarId = DEFAULT_AVATAR_ID,
+  isSignedIn,
   social = EMPTY_SOCIAL,
   onRefreshSocial,
   onInviteToLobby,
   onOpenPlayerModal,
+  onRequestSignIn,
 }: InviteFriendsSharedProps) {
+  const signedIn = isSignedIn ?? Boolean(myUid);
   const [searchQuery, setSearchQuery] = useState('');
   const [results, setResults] = useState<PublicPlayerProfile[]>([]);
   const [searching, setSearching] = useState(false);
   const [busyUid, setBusyUid] = useState<string | null>(null);
   const [invitedUids, setInvitedUids] = useState<Record<string, boolean>>({});
-  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
-  const [copiedField, setCopiedField] = useState<'code' | 'link' | null>(null);
+  const [feedback, setFeedbackRaw] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const setFeedback = useCallback((next: { kind: 'ok' | 'err'; text: string } | null) => {
+    setFeedbackRaw(next);
+    if (next) {
+      pushNotification({
+        sender: 'friends',
+        senderLabel: 'Friends',
+        kind: next.kind === 'err' ? 'error' : 'message',
+        tone: next.kind === 'err' ? 'error' : 'success',
+        title: next.kind === 'err' ? 'Invite failed' : 'Invite',
+        detail: next.text,
+      });
+    }
+  }, []);
+  const [copiedCode, setCopiedCode] = useState(false);
 
   useEffect(() => {
+    if (!signedIn) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       setSearching(true);
@@ -82,7 +101,7 @@ export function InviteFriendsPanel({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [searchQuery, myUid]);
+  }, [signedIn, searchQuery, myUid]);
 
   const friendUids = useMemo(
     () => new Set(social.friends.map((f) => f.uid)),
@@ -105,18 +124,12 @@ export function InviteFriendsPanel({
   );
 
   const cleanCode = roomCode?.trim() || '';
-  const lobbyLink =
-    cleanCode && typeof window !== 'undefined'
-      ? `${window.location.origin}/?room=${encodeURIComponent(cleanCode)}`
-      : cleanCode
-        ? `/?room=${encodeURIComponent(cleanCode)}`
-        : '';
 
-  function copyValue(kind: 'code' | 'link', value: string) {
+  function copyCode(value: string) {
     navigator.clipboard?.writeText(value);
-    setCopiedField(kind);
+    setCopiedCode(true);
     window.setTimeout(() => {
-      setCopiedField((prev) => (prev === kind ? null : prev));
+      setCopiedCode(false);
     }, 1800);
   }
 
@@ -168,6 +181,47 @@ export function InviteFriendsPanel({
     }
   }
 
+  if (!signedIn) {
+    return (
+      <div className="fw-invite-panel fw-stack-sm">
+        {cleanCode ? (
+          <div className="fw-share-field">
+            <span className="fw-field-label">Room Code</span>
+            <div className="fw-share-field__row">
+              <code className="fw-share-field__code fw-mono">{cleanCode}</code>
+              <button
+                type="button"
+                className={
+                  copiedCode
+                    ? 'fw-btn fw-btn--ready fw-btn--sm'
+                    : 'fw-btn fw-btn--primary fw-btn--sm'
+                }
+                onClick={() => copyCode(cleanCode)}
+              >
+                {copiedCode ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                <span>{copiedCode ? 'Copied' : 'Copy Code'}</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <p className="fw-small">Create or join a room to share its room code.</p>
+        )}
+
+        {onRequestSignIn ? (
+          <div className="fw-invite-signin-bar">
+            <button
+              type="button"
+              className="fw-btn fw-btn--ghost fw-btn--sm"
+              onClick={onRequestSignIn}
+            >
+              Sign in for friends &amp; invites
+            </button>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <div className="fw-invite-panel fw-stack-sm">
       <div className="fw-invite-search">
@@ -214,39 +268,65 @@ export function InviteFriendsPanel({
               const isBusy = busyUid === `inv:${friend.uid}`;
               return (
                 <li key={friend.uid} className="fw-social-row">
-                  <button
-                    type="button"
-                    className="fw-social-row__identity"
-                    onClick={() =>
-                      onOpenPlayerModal?.({
-                        uid: friend.uid,
-                        nickname: friend.displayName,
-                        avatarId: friend.avatarId,
-                      })
-                    }
-                  >
-                    <span className="fw-social-avatar-wrap">
-                      <img
-                        src={getAvatarDataUri(friend.avatarId)}
-                        alt=""
-                        className="fw-social-avatar"
-                      />
-                      <span
-                        className={`fw-presence-dot fw-presence-dot--${friend.onlineStatus}`}
-                        aria-hidden="true"
-                      />
-                    </span>
-                    <span className="fw-social-row__text">
-                      <span className="fw-social-row__name">{friend.displayName}</span>
-                      <span className="fw-small">
-                        {friend.onlineStatus === 'in-lobby'
-                          ? 'In lobby'
-                          : friend.onlineStatus === 'online'
-                            ? 'Online'
-                            : 'Offline'}
+                  {onOpenPlayerModal ? (
+                    <button
+                      type="button"
+                      className="fw-social-row__identity"
+                      onClick={() =>
+                        onOpenPlayerModal({
+                          uid: friend.uid,
+                          nickname: friend.displayName,
+                          avatarId: friend.avatarId,
+                        })
+                      }
+                    >
+                      <span className="fw-social-avatar-wrap">
+                        <img
+                          src={getAvatarDataUri(friend.avatarId)}
+                          alt=""
+                          className="fw-social-avatar"
+                        />
+                        <span
+                          className={`fw-presence-dot fw-presence-dot--${friend.onlineStatus}`}
+                          aria-hidden="true"
+                        />
                       </span>
-                    </span>
-                  </button>
+                      <span className="fw-social-row__text">
+                        <span className="fw-social-row__name">{friend.displayName}</span>
+                        <span className="fw-small">
+                          {friend.onlineStatus === 'in-lobby'
+                            ? 'In lobby'
+                            : friend.onlineStatus === 'online'
+                              ? 'Online'
+                              : 'Offline'}
+                        </span>
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="fw-social-row__identity" style={{ cursor: 'default' }}>
+                      <span className="fw-social-avatar-wrap">
+                        <img
+                          src={getAvatarDataUri(friend.avatarId)}
+                          alt=""
+                          className="fw-social-avatar"
+                        />
+                        <span
+                          className={`fw-presence-dot fw-presence-dot--${friend.onlineStatus}`}
+                          aria-hidden="true"
+                        />
+                      </span>
+                      <span className="fw-social-row__text">
+                        <span className="fw-social-row__name">{friend.displayName}</span>
+                        <span className="fw-small">
+                          {friend.onlineStatus === 'in-lobby'
+                            ? 'In lobby'
+                            : friend.onlineStatus === 'online'
+                              ? 'Online'
+                              : 'Offline'}
+                        </span>
+                      </span>
+                    </div>
+                  )}
 
                   {onInviteToLobby ? (
                     <button
@@ -300,35 +380,57 @@ export function InviteFriendsPanel({
               const addBusy = busyUid === `add:${player.uid}`;
               return (
                 <li key={player.uid} className="fw-social-row">
-                  <button
-                    type="button"
-                    className="fw-social-row__identity"
-                    onClick={() =>
-                      onOpenPlayerModal?.({
-                        uid: player.uid,
-                        nickname: player.displayName,
-                        avatarId: player.avatarId,
-                      })
-                    }
-                  >
-                    <span className="fw-social-avatar-wrap">
-                      <img
-                        src={getAvatarDataUri(player.avatarId)}
-                        alt=""
-                        className="fw-social-avatar"
-                      />
-                      <span
-                        className={`fw-presence-dot fw-presence-dot--${player.onlineStatus}`}
-                        aria-hidden="true"
-                      />
-                    </span>
-                    <span className="fw-social-row__text">
-                      <span className="fw-social-row__name">{player.displayName}</span>
-                      <span className="fw-small">
-                        {player.rankLabel} · Best {player.bestScore}
+                  {onOpenPlayerModal ? (
+                    <button
+                      type="button"
+                      className="fw-social-row__identity"
+                      onClick={() =>
+                        onOpenPlayerModal({
+                          uid: player.uid,
+                          nickname: player.displayName,
+                          avatarId: player.avatarId,
+                        })
+                      }
+                    >
+                      <span className="fw-social-avatar-wrap">
+                        <img
+                          src={getAvatarDataUri(player.avatarId)}
+                          alt=""
+                          className="fw-social-avatar"
+                        />
+                        <span
+                          className={`fw-presence-dot fw-presence-dot--${player.onlineStatus}`}
+                          aria-hidden="true"
+                        />
                       </span>
-                    </span>
-                  </button>
+                      <span className="fw-social-row__text">
+                        <span className="fw-social-row__name">{player.displayName}</span>
+                        <span className="fw-small">
+                          {player.rankLabel} · Best {player.bestScore}
+                        </span>
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="fw-social-row__identity" style={{ cursor: 'default' }}>
+                      <span className="fw-social-avatar-wrap">
+                        <img
+                          src={getAvatarDataUri(player.avatarId)}
+                          alt=""
+                          className="fw-social-avatar"
+                        />
+                        <span
+                          className={`fw-presence-dot fw-presence-dot--${player.onlineStatus}`}
+                          aria-hidden="true"
+                        />
+                      </span>
+                      <span className="fw-social-row__text">
+                        <span className="fw-social-row__name">{player.displayName}</span>
+                        <span className="fw-small">
+                          {player.rankLabel} · Best {player.bestScore}
+                        </span>
+                      </span>
+                    </div>
+                  )}
 
                   <div className="fw-social-row__actions">
                     <button
@@ -373,33 +475,21 @@ export function InviteFriendsPanel({
       {cleanCode ? (
         <div className="fw-invite-link-strip">
           <div className="fw-share-field">
-            <span className="fw-field-label">Room Code &amp; Link</span>
+            <span className="fw-field-label">Room Code</span>
             <div className="fw-share-field__row">
               <code className="fw-share-field__code fw-mono">{cleanCode}</code>
               <div className="fw-social-row__actions">
                 <button
                   type="button"
                   className={
-                    copiedField === 'code'
+                    copiedCode
                       ? 'fw-btn fw-btn--ready fw-btn--sm'
-                      : 'fw-btn fw-btn--ghost fw-btn--sm'
+                      : 'fw-btn fw-btn--primary fw-btn--sm'
                   }
-                  onClick={() => copyValue('code', cleanCode)}
+                  onClick={() => copyCode(cleanCode)}
                 >
-                  {copiedField === 'code' ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-                  <span>{copiedField === 'code' ? 'Copied' : 'Code'}</span>
-                </button>
-                <button
-                  type="button"
-                  className={
-                    copiedField === 'link'
-                      ? 'fw-btn fw-btn--ready fw-btn--sm'
-                      : 'fw-btn fw-btn--spark fw-btn--sm'
-                  }
-                  onClick={() => copyValue('link', lobbyLink)}
-                >
-                  {copiedField === 'link' ? <Check size={14} aria-hidden="true" /> : <Link2 size={14} aria-hidden="true" />}
-                  <span>{copiedField === 'link' ? 'Copied' : 'Link'}</span>
+                  {copiedCode ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                  <span>{copiedCode ? 'Copied' : 'Copy Code'}</span>
                 </button>
               </div>
             </div>
@@ -440,16 +530,15 @@ export function ShareRoomModal({
         aria-labelledby="fw-share-title"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="fw-row-between">
+        <div className="fw-modal-head">
           <div className="fw-stack-sm" style={{ gap: 2 }}>
-            <p className="fw-kicker">Lobby Invite</p>
             <h2 id="fw-share-title" className="fw-h2">
-              Invite Friends
+              {(shared.isSignedIn ?? Boolean(shared.myUid)) ? 'Invite Friends' : 'Share Room'}
             </h2>
           </div>
           <button
             type="button"
-            className="fw-icon-box-btn"
+            className="fw-icon-box-btn fw-modal-close"
             onClick={onClose}
             aria-label="Close invite dialog"
             title="Close"

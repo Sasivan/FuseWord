@@ -7,6 +7,7 @@ import {
   Crown,
   Infinity as InfinityIcon,
   LogOut,
+  Share2,
   Shuffle,
   SlidersHorizontal,
   Trash2,
@@ -20,11 +21,13 @@ import {
   type ErrorCode,
   type RoomSettings,
 } from '@fuseword/protocol';
-import { getAvatarDataUri } from '../lib/avatars.js';
 import { useUsernameAvailability } from '../lib/usernameCheck.js';
 import { createRandomizedSettings } from '../lib/randomRules.js';
 import { CustomSelect, type CustomSelectOption } from './CustomSelect.js';
+import { LiquidPlayButton } from './LiquidPlayButton.js';
 import { MatchRulesEditor } from './MatchRulesEditor.js';
+import { PlayerAvatar } from './PlayerAvatar.js';
+import { RankIcon } from './RankIcon.js';
 import { ShareRoomModal } from './ShareRoomModal.js';
 import type { SocialState } from '../lib/social.js';
 import type { ProfileModalTarget } from './PlayerProfileModal.js';
@@ -46,9 +49,11 @@ type LobbyScreenProps = {
   onInspectPlayer?: (target: ProfileModalTarget) => void;
   myName?: string;
   myAvatarId?: string;
+  isSignedIn?: boolean;
   social?: SocialState;
   onRefreshSocial?: () => Promise<void> | void;
   onInviteToLobby?: (targetUid: string, targetName: string) => Promise<void> | void;
+  onRequestSignIn?: () => void;
   lastError: ErrorCode | null;
 };
 
@@ -57,13 +62,14 @@ const BOT_ADD_OPTIONS: CustomSelectOption[] = [
   ...BOT_TIERS.map((tier) => ({
     value: tier.id,
     label: tier.label,
-    meta: String(tier.rating),
+    icon: <RankIcon tier={tier.label} size={14} />,
   })),
 ];
 
 const BOT_INLINE_OPTIONS: CustomSelectOption[] = BOT_TIERS.map((tier) => ({
   value: tier.id,
   label: tier.shortLabel,
+  icon: <RankIcon tier={tier.label} size={13} />,
 }));
 
 function formatConstraintSpec(settings: RoomSettings): string | null {
@@ -82,7 +88,18 @@ function formatConstraintSpec(settings: RoomSettings): string | null {
               : '';
     parts.push(modeTag ? `${settings.minWordLength}+ ${modeTag}` : `${settings.minWordLength}+ ltrs`);
   }
-  if (settings.fuseSpeed !== 'standard') parts.push(settings.fuseSpeed);
+  if (settings.fuseSpeed !== 'standard') {
+    parts.push(settings.fuseSpeed === 'random' ? 'Random Fuse' : settings.fuseSpeed);
+  }
+  if (settings.difficulty && settings.difficulty !== 'standard') {
+    const diffNames: Record<NonNullable<RoomSettings['difficulty']>, string> = {
+      easy: 'Easy',
+      standard: 'Standard',
+      hard: 'Hard',
+      random: 'Random',
+    };
+    parts.push(diffNames[settings.difficulty]);
+  }
   if (settings.syllableDifficulty !== 'standard') {
     const sylNames: Record<RoomSettings['syllableDifficulty'], string> = {
       easy: 'Common',
@@ -92,6 +109,7 @@ function formatConstraintSpec(settings: RoomSettings): string | null {
       endings: 'Suffixes',
       'rare-blitz': 'Rare',
       'long-chunks': 'Chunks',
+      random: 'Random Syl',
     };
     parts.push(sylNames[settings.syllableDifficulty]);
   }
@@ -110,34 +128,16 @@ function formatConstraintSpec(settings: RoomSettings): string | null {
   if (settings.lifeRegainMode && settings.lifeRegainMode !== 'off') {
     parts.push('+♥');
   }
-  return parts.length > 0 ? parts.join(' · ') : null;
-}
-
-function errorText(code: ErrorCode): string {
-  switch (code) {
-    case 'unknown-room':
-      return 'That room code was not found.';
-    case 'room-full':
-      return 'That room is full.';
-    case 'invalid-nickname':
-      return 'Please choose a different nickname.';
-    case 'resume-failed':
-      return 'That session could not be resumed. Join fresh or check the room code.';
-    case 'not-host':
-      return 'Only the host can perform that action.';
-    case 'not-enough-players':
-      return 'You need more players to start.';
-    case 'match-already-running':
-      return 'That match is locked while in progress.';
-    case 'not-in-room':
-      return 'You are not in a room.';
-    case 'malformed-message':
-      return 'Could not apply that change right now.';
-    case 'unsupported-version':
-      return 'Your client is out of date. Refresh the page.';
-    default:
-      return 'Something went wrong.';
+  if (settings.wrongWordPenalty && settings.wrongWordPenalty !== 'retry') {
+    const wrongLabels = {
+      retry: '',
+      'lose-life': 'Wrong -1♥',
+      'pass-turn': 'Wrong Pass',
+      'lose-life-pass': 'Wrong -1♥+Pass',
+    };
+    parts.push(wrongLabels[settings.wrongWordPenalty]);
   }
+  return parts.length > 0 ? parts.join(' · ') : null;
 }
 
 export function LobbyScreen({
@@ -157,11 +157,13 @@ export function LobbyScreen({
   onInspectPlayer,
   myName,
   myAvatarId,
+  isSignedIn,
   social,
   onRefreshSocial,
   onInviteToLobby,
-  lastError,
+  onRequestSignIn,
 }: LobbyScreenProps) {
+  const signedIn = isSignedIn ?? Boolean(uid);
   const [nickname, setNickname] = useState('');
   const [roomCode, setRoomCode] = useState('');
   const [shareOpen, setShareOpen] = useState(false);
@@ -225,11 +227,12 @@ export function LobbyScreen({
       const elapsed = Math.max(0, Date.now() - startedAt);
       const remaining = Math.max(0, countdownDuration - elapsed);
       const nextSec = Math.ceil(remaining / 1000);
-      setCountdownState((prev) =>
-        prev && prev.key === armingKey && prev.left === nextSec
-          ? prev
-          : { key: armingKey, left: nextSec },
-      );
+      setCountdownState((prev) => {
+        if (prev && prev.key === armingKey && prev.left === nextSec) {
+          return prev;
+        }
+        return { key: armingKey, left: nextSec };
+      });
       if (remaining <= 0) {
         window.clearInterval(interval);
       }
@@ -496,13 +499,17 @@ export function LobbyScreen({
                     type="button"
                     className="fw-dock-btn"
                     onClick={() => setShareOpen(true)}
-                    aria-label="Invite friends or search players"
-                    title="Invite friends"
+                    aria-label={signedIn ? 'Invite friends or share room' : 'Share room code and link'}
+                    title={signedIn ? 'Invite friends' : 'Share room'}
                   >
-                    <UserPlus size={18} aria-hidden="true" />
+                    {signedIn ? (
+                      <UserPlus size={18} aria-hidden="true" />
+                    ) : (
+                      <Share2 size={18} aria-hidden="true" />
+                    )}
                   </button>
                   <span className="fw-dock-label" aria-hidden="true">
-                    Invite
+                    {signedIn ? 'Invite' : 'Share'}
                   </span>
                 </div>
 
@@ -589,10 +596,8 @@ export function LobbyScreen({
                     if (player.id === myPlayerId) roleMeta.push('You');
                     if (player.isHost) roleMeta.push('Host');
                     if (player.isBot) {
-                      if (player.botGradeLabel && player.botRating) {
-                        roleMeta.push(`${player.botGradeLabel} · ${player.botRating}`);
-                      } else if (player.botGradeLabel && player.botLevel) {
-                        roleMeta.push(`${player.botGradeLabel} · R${player.botLevel}`);
+                      if (player.botGradeLabel && !iAmHost) {
+                        roleMeta.push(player.botGradeLabel);
                       } else {
                         roleMeta.push('Bot');
                       }
@@ -623,9 +628,10 @@ export function LobbyScreen({
                             }
                             aria-hidden="true"
                           >
-                            {player.avatarId ? (
-                              <img
-                                src={getAvatarDataUri(player.avatarId)}
+                            {player.avatarId || player.avatarUrl ? (
+                              <PlayerAvatar
+                                avatarId={player.avatarId}
+                                avatarUrl={player.avatarUrl}
                                 alt=""
                                 className="fw-roster-avatar__img"
                               />
@@ -658,6 +664,13 @@ export function LobbyScreen({
                               ) : (
                                 <span className="fw-roster-row__nick">{player.nickname}</span>
                               )}
+                              {player.isBot ? (
+                                <RankIcon
+                                  tier={player.botGradeLabel ?? player.botTier ?? 'bronze'}
+                                  size={14}
+                                  title={player.botGradeLabel ?? 'Bot'}
+                                />
+                              ) : null}
                               {player.isHost ? (
                                 <Crown size={13} className="fw-roster-crown" aria-label="Host" />
                               ) : null}
@@ -735,7 +748,7 @@ export function LobbyScreen({
               </section>
 
             {settings ? (
-              <section className="fw-lobby-card" aria-label="Match rules">
+              <section className="fw-lobby-card fw-lobby-card--rules" aria-label="Match rules">
                 <div className="fw-lobby-card__head">
                   <div className="fw-lobby-card__titlegroup">
                     <h2 className="fw-h3 fw-lobby-card__title">
@@ -762,65 +775,32 @@ export function LobbyScreen({
                   isHost={iAmHost}
                   playerCount={playerCount}
                   onUpdateSettings={onUpdateSettings}
+                  isSignedIn={signedIn}
+                  uid={uid ?? null}
+                  onRequestSignIn={onRequestSignIn}
                 />
               </section>
             ) : null}
 
             {iAmHost ? (
               <div className="fw-lobby-play-bar" aria-label="Host launch controls">
-                <div
-                  className={
-                    isArming ? 'fw-play-timer-wrap fw-play-timer-wrap--arming' : 'fw-play-timer-wrap'
+                <LiquidPlayButton
+                  size="lg"
+                  armed={me?.ready ?? false}
+                  isArming={isArming}
+                  durationMs={countdownDuration}
+                  armingKey={armingKey}
+                  label="Play"
+                  ariaPressed={me?.ready ?? false}
+                  ariaLabel={
+                    me?.ready
+                      ? `Play armed (${readyCount} of ${playerCount} ready). Click to cancel, double-click to start immediately`
+                      : `Play (${readyCount} of ${playerCount} ready). Click to arm seat, double-click to start immediately`
                   }
-                >
-                  {isArming && countdownDuration !== null ? (
-                    <svg
-                      key={armingKey ?? 'arming'}
-                      className="fw-play-timer-svg"
-                      viewBox="0 0 164 52"
-                      preserveAspectRatio="none"
-                      aria-hidden="true"
-                    >
-                      <rect
-                        x="2"
-                        y="2"
-                        width="160"
-                        height="48"
-                        rx="8"
-                        className="fw-play-timer-track"
-                      />
-                      <rect
-                        x="2"
-                        y="2"
-                        width="160"
-                        height="48"
-                        rx="8"
-                        pathLength={100}
-                        className="fw-play-timer-fill"
-                        style={{ animationDuration: `${countdownDuration}ms` }}
-                      />
-                    </svg>
-                  ) : null}
-                  <button
-                    type="button"
-                    className={
-                      me?.ready
-                        ? 'fw-play-box fw-play-box--lg fw-play-box--active'
-                        : 'fw-play-box fw-play-box--lg'
-                    }
-                    aria-pressed={me?.ready ?? false}
-                    aria-label={
-                      me?.ready
-                        ? `Play armed (${readyCount} of ${playerCount} ready). Click to cancel, double-click to start immediately`
-                        : `Play (${readyCount} of ${playerCount} ready). Click to arm seat, double-click to start immediately`
-                    }
-                    title="Click to ready/unready · Double-click to start match immediately"
-                    onClick={handlePlayClick}
-                    onDoubleClick={handlePlayDoubleClick}
-                  >
-                    <span>Play</span>
-                  </button>
-                </div>
+                  title="Click to ready/unready · Double-click to start match immediately"
+                  onClick={handlePlayClick}
+                  onDoubleClick={handlePlayDoubleClick}
+                />
               </div>
             ) : null}
           </div>
@@ -831,20 +811,18 @@ export function LobbyScreen({
             myUid={uid}
             myName={myName ?? me?.nickname ?? 'Player'}
             myAvatarId={myAvatarId ?? me?.avatarId}
+            isSignedIn={signedIn}
             social={social}
             onRefreshSocial={onRefreshSocial}
             onInviteToLobby={onInviteToLobby}
-            onOpenPlayerModal={onInspectPlayer}
+            onRequestSignIn={() => {
+              setShareOpen(false);
+              onRequestSignIn?.();
+            }}
             onClose={() => setShareOpen(false)}
           />
         </>
       )}
-
-      {lastError ? (
-        <p className="fw-feedback-error" role="alert">
-          {errorText(lastError)}
-        </p>
-      ) : null}
     </main>
   );
 }

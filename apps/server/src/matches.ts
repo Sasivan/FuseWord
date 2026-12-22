@@ -22,9 +22,10 @@ import type {
   FuseSpeed,
   LifeRegainMode,
   RoomPhase,
-  WordConstraint,
-  WordLengthMode,
-  WordRejectionReason,
+  type WordConstraint,
+  type WordLengthMode,
+  type WordRejectionReason,
+  type WrongWordPenalty,
 } from '@fuseword/protocol';
 import type { Lobby, LobbyMember } from './rooms.js';
 import {
@@ -55,6 +56,7 @@ export type MatchServiceOptions = {
   fuseSpeed?: FuseSpeed;
   wordConstraint?: WordConstraint;
   lifeRegainMode?: LifeRegainMode;
+  wrongWordPenalty?: WrongWordPenalty;
   fuseMs?: number;
   random?: RandomSource;
   dictionary: ReadonlySet<string>;
@@ -94,6 +96,8 @@ export type SubmitOutcome =
       kind: 'rejected';
       reason: WordRejectionReason;
       detail?: string;
+      explosion?: ExplosionOutcome;
+      passedToId?: string;
     }
   | { kind: 'not-holder' }
   | { kind: 'not-running' }
@@ -133,7 +137,14 @@ type FuseTimingConfig = {
   capMs: number;
 };
 
-const FUSE_TIMINGS: Record<FuseSpeed, FuseTimingConfig> = {
+const FIXED_FUSE_SPEEDS: readonly Exclude<FuseSpeed, 'random'>[] = [
+  'relaxed',
+  'standard',
+  'blitz',
+  'sudden',
+];
+
+const FUSE_TIMINGS: Record<Exclude<FuseSpeed, 'random'>, FuseTimingConfig> = {
   relaxed: { minMs: 10_000, maxMs: 15_000, extendMs: 7_500, capMs: 15_000 },
   standard: { minMs: 6_000, maxMs: 12_000, extendMs: 6_000, capMs: 12_000 },
   blitz: { minMs: 4_000, maxMs: 8_000, extendMs: 4_000, capMs: 8_000 },
@@ -153,7 +164,16 @@ export function createMatchService(
   const random: RandomSource = options.random ?? Math.random;
   const schedule = options.scheduleTimer ?? realSchedule;
   const cancel = options.cancelTimer ?? realCancel;
-  const fuseConfig = FUSE_TIMINGS[options.fuseSpeed ?? lobby.settings.fuseSpeed ?? 'standard'];
+  const configuredFuseSpeed: FuseSpeed =
+    options.fuseSpeed ?? lobby.settings.fuseSpeed ?? 'standard';
+  const pickFuseConfig = (): FuseTimingConfig => {
+    if (configuredFuseSpeed === 'random') {
+      const idx = Math.floor(random() * FIXED_FUSE_SPEEDS.length);
+      return FUSE_TIMINGS[FIXED_FUSE_SPEEDS[idx] ?? 'standard'];
+    }
+    return FUSE_TIMINGS[configuredFuseSpeed];
+  };
+  const fuseConfig = pickFuseConfig();
   const baseMinWordLength = Math.max(
     3,
     Math.min(8, options.minWordLength ?? lobby.settings.minWordLength ?? 3),
@@ -164,6 +184,8 @@ export function createMatchService(
     options.wordConstraint ?? lobby.settings.wordConstraint ?? 'none';
   const lifeRegainMode: LifeRegainMode =
     options.lifeRegainMode ?? lobby.settings.lifeRegainMode ?? 'off';
+  const wrongWordPenalty: WrongWordPenalty =
+    options.wrongWordPenalty ?? lobby.settings.wrongWordPenalty ?? 'retry';
   const startingLivesCount = Math.max(
     1,
     options.startingLives ?? lobby.settings.livesPerPlayer ?? 3,
@@ -279,14 +301,20 @@ export function createMatchService(
     }
   }
 
+  const MAX_MATCH_SCORE = 10_000;
+
   function awardFinalMatchBonuses(): void {
     if (!state || finalBonusesAwarded) return;
     finalBonusesAwarded = true;
     const standing = Object.values(state.players).filter((p) => p.lives > 0);
     for (const p of standing) {
-      const survivalBonus = p.lives * 150;
-      const winBonus = standing.length === 1 ? 250 : 0;
-      scores.set(p.id, (scores.get(p.id) ?? 0) + survivalBonus + winBonus);
+      const survivalBonus = p.lives * 120;
+      const winBonus = standing.length === 1 ? 300 : 0;
+      const next = Math.min(
+        MAX_MATCH_SCORE,
+        (scores.get(p.id) ?? 0) + survivalBonus + winBonus,
+      );
+      scores.set(p.id, next);
     }
   }
 
@@ -378,7 +406,8 @@ export function createMatchService(
     if (options.fuseMs !== undefined) {
       return { litAt: nowMs, durationMs: options.fuseMs };
     }
-    return createFuse(nowMs, random, fuseConfig.minMs, fuseConfig.maxMs);
+    const cfg = pickFuseConfig();
+    return createFuse(nowMs, random, cfg.minMs, cfg.maxMs);
   }
 
   function computeBotDelayMs(holderId: string): number {
@@ -391,11 +420,20 @@ export function createMatchService(
       state.fuse.litAt + state.fuse.durationMs - Date.now(),
     );
     const member = lobby.members.get(holderId);
+    const currentRound = Math.max(1, round + 1);
     return computeTieredBotDelayMs(
       member?.botTier,
       remaining,
       random,
       botRatings.get(holderId),
+      member?.isBot
+        ? {
+            currentRound,
+            currentScore: scores.get(holderId) ?? 0,
+            peakRound: member.botPeakRound,
+            targetMaxScore: member.botTargetMaxScore,
+          }
+        : undefined,
     );
   }
 
@@ -472,7 +510,7 @@ export function createMatchService(
     if (outcome.kind === 'accepted') {
       const baseRating = member?.botRating ?? getBotProfile(member?.botTier).tier.rating;
       const curRating = botRatings.get(holder.id) ?? baseRating;
-      const perf = outcome.pointsAwarded >= 160 || word.length >= 7 ? 'word-fast' : 'word-normal';
+      const perf = outcome.pointsAwarded >= 380 || word.length >= 7 ? 'word-fast' : 'word-normal';
       botRatings.set(
         holder.id,
         adjustBotMatchRating(curRating, baseRating, perf, random),
@@ -601,9 +639,10 @@ export function createMatchService(
       const reducedMs = Math.max(shrinkFloor, Math.round(prevFuseDurationMs * 0.72));
       state = { ...state, fuse: { litAt: nowMs, durationMs: reducedMs } };
     } else {
+      const cfg = pickFuseConfig();
       state = {
         ...state,
-        fuse: createFuse(nowMs, random, fuseConfig.minMs, fuseConfig.maxMs),
+        fuse: createFuse(nowMs, random, cfg.minMs, cfg.maxMs),
       };
     }
 
@@ -721,6 +760,83 @@ export function createMatchService(
       currentValidationRules(),
     );
     if (result.kind === 'rejected') {
+      if (wrongWordPenalty === 'lose-life' || wrongWordPenalty === 'lose-life-pass') {
+        streaks.set(senderPlayerId, 0);
+        const passOnWrong = wrongWordPenalty === 'lose-life-pass';
+        const curPlayer = state.players[senderPlayerId];
+        if (curPlayer) {
+          const nextLives = Math.max(0, curPlayer.lives - 1);
+          const eliminated = nextLives <= 0;
+          state = {
+            ...state,
+            players: {
+              ...state.players,
+              [senderPlayerId]: { ...curPlayer, lives: nextLives },
+            },
+          };
+          clearTimer();
+          round += 1;
+          turnStartedAtMs = nowMs;
+          const nextEligible =
+            eliminated || passOnWrong
+              ? selectNextInRotation(state, senderPlayerId)
+              : senderPlayerId;
+          const outcome: ExplosionOutcome = {
+            holderId: senderPlayerId,
+            livesLeft: nextLives,
+            eliminated,
+            nextHolderId: nextEligible,
+          };
+          if (checkMatchOver() || !nextEligible) {
+            options.onExplosion?.(outcome);
+            return {
+              kind: 'rejected',
+              reason: result.reason,
+              ...(result.detail ? { detail: result.detail } : {}),
+              explosion: outcome,
+            };
+          }
+          state = {
+            ...state,
+            holderId: nextEligible,
+            fuse: litFuse(nowMs),
+          };
+          if (passOnWrong || eliminated) {
+            state = issueSyllable(state, options.nextSyllable());
+          }
+          armTimer(nowMs);
+          maybeScheduleBotTurn();
+          options.onExplosion?.(outcome);
+          return {
+            kind: 'rejected',
+            reason: result.reason,
+            ...(result.detail ? { detail: result.detail } : {}),
+            explosion: outcome,
+          };
+        }
+      } else if (wrongWordPenalty === 'pass-turn') {
+        streaks.set(senderPlayerId, 0);
+        const nextEligible = selectNextInRotation(state, senderPlayerId);
+        if (nextEligible && nextEligible !== senderPlayerId) {
+          clearTimer();
+          state = {
+            ...state,
+            holderId: nextEligible,
+            fuse: litFuse(nowMs),
+          };
+          state = issueSyllable(state, options.nextSyllable());
+          turnStartedAtMs = nowMs;
+          armTimer(nowMs);
+          maybeScheduleBotTurn();
+          options.onPassed?.(senderPlayerId, nextEligible);
+          return {
+            kind: 'rejected',
+            reason: result.reason,
+            ...(result.detail ? { detail: result.detail } : {}),
+            passedToId: nextEligible,
+          };
+        }
+      }
       return {
         kind: 'rejected',
         reason: result.reason,
@@ -738,24 +854,24 @@ export function createMatchService(
 
     const turnMs = Math.max(0, nowMs - turnStartedAtMs);
     const scoreTags: string[] = [];
-    const basePoints = 80;
+    const basePoints = 190;
 
     let speedBonus = 0;
     if (turnMs <= 1_400) {
-      speedBonus = 95;
+      speedBonus = 120;
       scoreTags.push('Lightning');
     } else if (turnMs <= 2_500) {
-      speedBonus = 65;
+      speedBonus = 85;
       scoreTags.push('Fast');
     } else if (turnMs <= 4_200) {
-      speedBonus = 35;
+      speedBonus = 50;
       scoreTags.push('Quick');
     } else if (turnMs <= 6_500) {
-      speedBonus = 15;
+      speedBonus = 25;
     }
 
     const extraChars = Math.max(0, result.word.length - 3);
-    const lengthBonus = extraChars * 18;
+    const lengthBonus = Math.min(140, extraChars * 28);
     if (result.word.length >= 9) {
       scoreTags.push('Epic');
     } else if (result.word.length >= 6) {
@@ -765,29 +881,30 @@ export function createMatchService(
     let rareBonus = 0;
     for (const ch of result.word) {
       if (ch === 'q' || ch === 'z' || ch === 'x' || ch === 'j') {
-        rareBonus += 35;
+        rareBonus += 45;
       } else if (ch === 'k' || ch === 'v' || ch === 'w' || ch === 'y') {
-        rareBonus += 15;
+        rareBonus += 20;
       }
     }
-    if (rareBonus >= 30) {
+    rareBonus = Math.min(90, rareBonus);
+    if (rareBonus >= 40) {
       scoreTags.push('Rare');
     }
 
-    const syllableBonus = state.currentSyllable.length >= 3 ? 20 : 0;
+    const syllableBonus = state.currentSyllable.length >= 3 ? 35 : 0;
     if (syllableBonus > 0) {
       scoreTags.push('3-syl');
     }
-    const constraintBonus = wordConstraint !== 'none' ? 25 : 0;
+    const constraintBonus = wordConstraint !== 'none' ? 40 : 0;
     if (constraintBonus > 0) {
       scoreTags.push('Rule');
     }
-    const streakBonus = Math.min(nextStreak - 1, 8) * 20;
+    const streakBonus = Math.min(nextStreak - 1, 6) * 20;
     if (nextStreak >= 3) {
       scoreTags.push(`x${nextStreak}`);
     }
 
-    const pointsAwarded =
+    const rawPoints =
       basePoints +
       speedBonus +
       lengthBonus +
@@ -796,7 +913,18 @@ export function createMatchService(
       constraintBonus +
       streakBonus;
 
-    scores.set(senderPlayerId, (scores.get(senderPlayerId) ?? 0) + pointsAwarded);
+    // Smooth taper so ~20 strong rounds land around 8,000 pts and 30 rounds top out at 10,000 max.
+    const currentScore = scores.get(senderPlayerId) ?? 0;
+    const taperFactor =
+      currentScore >= 7_400
+        ? Math.max(0.16, Math.min(1, (MAX_MATCH_SCORE - currentScore) / 2_800))
+        : 1;
+    const pointsAwarded = Math.max(
+      0,
+      Math.min(MAX_MATCH_SCORE - currentScore, Math.round(rawPoints * taperFactor)),
+    );
+
+    scores.set(senderPlayerId, Math.min(MAX_MATCH_SCORE, currentScore + pointsAwarded));
     turnStartedAtMs = nowMs;
 
     let nextState = result.state;
@@ -813,9 +941,10 @@ export function createMatchService(
     state = issueSyllable(nextState, options.nextSyllable());
     if (options.fuseMs === undefined) {
       if (wasShrunkByTimeout) {
+        const cfg = pickFuseConfig();
         state = {
           ...state,
-          fuse: createFuse(nowMs, random, fuseConfig.minMs, fuseConfig.maxMs),
+          fuse: createFuse(nowMs, random, cfg.minMs, cfg.maxMs),
         };
         armTimer(nowMs);
       } else {
@@ -970,6 +1099,7 @@ export function createMatchService(
   }
 
   function toSnapshot(lobbyArg: Lobby): ClientSnapshot {
+    const disguiseBots = lobbyArg.mode === 'public';
     const players: ClientPlayer[] = [...lobbyArg.members.values()]
       .sort((a, b) => a.joinedAtMs - b.joinedAtMs || (a.id < b.id ? -1 : 1))
       .map((member) => {
@@ -978,19 +1108,20 @@ export function createMatchService(
           id: member.id,
           nickname: member.nickname,
           ...(member.avatarId ? { avatarId: member.avatarId } : {}),
+          ...(member.avatarUrl ? { avatarUrl: member.avatarUrl } : {}),
           lives: enginePlayer?.lives ?? member.lives,
           score: scores.get(member.id) ?? 0,
-          isBot: member.isBot,
-          ...(member.botTier ? { botTier: member.botTier } : {}),
-          ...(member.botGradeLabel ? { botGradeLabel: member.botGradeLabel } : {}),
-          ...(member.botLevel !== undefined ? { botLevel: member.botLevel } : {}),
-          ...(member.isBot
+          isBot: disguiseBots ? false : member.isBot,
+          ...(!disguiseBots && member.botTier ? { botTier: member.botTier } : {}),
+          ...(!disguiseBots && member.botGradeLabel ? { botGradeLabel: member.botGradeLabel } : {}),
+          ...(!disguiseBots && member.botLevel !== undefined ? { botLevel: member.botLevel } : {}),
+          ...(!disguiseBots && member.isBot
             ? { botRating: botRatings.get(member.id) ?? member.botRating }
             : {}),
-          ...(member.botCountry ? { botCountry: member.botCountry } : {}),
+          ...(!disguiseBots && member.botCountry ? { botCountry: member.botCountry } : {}),
           connected: member.isBot ? true : member.socketId !== null,
           ready: member.ready,
-          isHost: member.id === lobbyArg.hostId,
+          isHost: lobbyArg.mode === 'public' ? false : member.id === lobbyArg.hostId,
           ...(suspended.has(member.id) ? { leftMatch: true } : {}),
         };
       });

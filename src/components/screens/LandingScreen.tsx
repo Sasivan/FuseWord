@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
+import { useGSAP } from '@gsap/react';
 import {
-  ArrowDown,
   ArrowRight,
   BookOpen,
   Bot,
@@ -9,69 +12,110 @@ import {
   Heart,
   Layers,
   Play,
-  RotateCw,
   Shield,
+  Shuffle,
   Users,
+  Zap,
 } from 'lucide-react';
+import { HomeFeedbackSection } from '../HomeFeedbackSection.js';
+import { HomeLexiconWidget, HomeOrbitWidget } from '../HomeShowcaseWidgets.js';
+
+gsap.registerPlugin(ScrollTrigger, useGSAP);
 
 type LandingScreenProps = {
   onPlay: () => void;
   onOpenGuide?: () => void;
   hasStoredSession: boolean;
   inviteCode?: string;
+  user?: User | null;
+  displayName?: string;
+  onRequestSignIn?: () => void;
 };
 
 const PRACTICE_FALLBACK_SYLLABLES = [
   'ING', 'STR', 'PRO', 'TER', 'CON', 'ENT', 'BLE', 'ATE',
   'ORE', 'OVE', 'VER', 'PAR', 'COM', 'ART', 'MAN', 'AIR',
   'EAR', 'OUT', 'ALL', 'AND', 'IND', 'OLD', 'ACK', 'EST',
+  'ACT', 'AMP', 'ANG', 'ANK', 'APT', 'ARC', 'ARK', 'ARM',
+  'ASH', 'ASP', 'AST', 'AVE', 'BAN', 'BAR', 'BAT', 'BED',
+  'BEL', 'BEN', 'BER', 'BET', 'BIN', 'BIT', 'BLA', 'BLE',
+  'BLI', 'BLO', 'BON', 'BOT', 'BOX', 'BRA', 'BRE', 'BRI',
+  'BRO', 'BUR', 'BUS', 'BUT', 'CAL', 'CAM', 'CAN', 'CAP',
+  'CAR', 'CAS', 'CAT', 'CHA', 'CHE', 'CHI', 'CHO', 'CLA',
+  'CLE', 'CLI', 'CLO', 'COL', 'COP', 'COR', 'COT', 'CRA',
+  'CRE', 'CRI', 'CRO', 'CRU', 'CUR', 'CUT', 'DAM', 'DAN',
+  'DAR', 'DAT', 'DAY', 'DEA', 'DEL', 'DEN', 'DER', 'DES',
+  'DIA', 'DIM', 'DIN', 'DIP', 'DIR', 'DIS', 'DOC', 'DON',
+  'DRA', 'DRE', 'DRI', 'DRO', 'EAS', 'EAT', 'ECT', 'ELL',
+  'EMP', 'ENG', 'ERA', 'ERN', 'ERS', 'ERT', 'ERY', 'ESS',
+  'FAN', 'FAR', 'FAT', 'FEN', 'FER', 'FIL', 'FIN', 'FIR',
 ] as const;
 
 const PRACTICE_ROTATE_MS = 10_000;
 
-const LEXICON_CYCLES = [
-  { syl: 'STR', before: 'AB', hit: 'STR', after: 'ACT' },
-  { syl: 'QU', before: '', hit: 'QU', after: 'ARTZ' },
-  { syl: 'BLE', before: 'CA', hit: 'BLE', after: '' },
-  { syl: 'PRO', before: '', hit: 'PRO', after: 'TON' },
-] as const;
-
-const BOT_TIERS_SHOWCASE = [
-  { id: 'ember', name: 'Ember', speed: '3.4s', vocab: 42, note: 'Steady common words for warmup tables.' },
-  { id: 'flare', name: 'Flare', speed: '2.3s', vocab: 64, note: 'Balanced rhythm with varied word endings.' },
-  { id: 'blaze', name: 'Blaze', speed: '1.6s', vocab: 82, note: 'Quick constraint adaptation under pressure.' },
-  { id: 'apex', name: 'Apex', speed: '1.0s', vocab: 96, note: 'Deep lexicon solver for rare letter clusters.' },
-] as const;
+const fallbackRecentQueue: string[] = [];
+const MAX_FALLBACK_HISTORY = 36;
 
 function pickNextFallback(current: string): string {
-  const pool = PRACTICE_FALLBACK_SYLLABLES.filter((s) => s !== current);
-  return pool[Math.floor(Math.random() * pool.length)] ?? 'STR';
+  if (current && !fallbackRecentQueue.includes(current)) {
+    fallbackRecentQueue.push(current);
+    if (fallbackRecentQueue.length > MAX_FALLBACK_HISTORY) fallbackRecentQueue.shift();
+  }
+  const historySet = new Set(fallbackRecentQueue);
+  const fresh = PRACTICE_FALLBACK_SYLLABLES.filter((s) => !historySet.has(s) && s !== current);
+  const pool = fresh.length > 0 ? fresh : PRACTICE_FALLBACK_SYLLABLES.filter((s) => s !== current);
+  const next = pool[Math.floor(Math.random() * pool.length)] ?? 'STR';
+  fallbackRecentQueue.push(next);
+  if (fallbackRecentQueue.length > MAX_FALLBACK_HISTORY) fallbackRecentQueue.shift();
+  return next;
+}
+
+function splitWords(text: string, accent = false) {
+  return text.split(' ').map((word, idx, arr) => (
+    <span
+      key={`${word}-${idx}`}
+      className={accent ? 'fw-gsap-word fw-title--accent' : 'fw-gsap-word'}
+    >
+      {word}
+      {idx < arr.length - 1 ? '\u00A0' : ''}
+    </span>
+  ));
+}
+
+function renderMatchedWord(word: string, syllable: string) {
+  const clean = word.toUpperCase();
+  const target = syllable.toUpperCase();
+  const hit = clean.indexOf(target);
+  if (hit === -1 || !target) return clean;
+  return (
+    <>
+      <span>{clean.slice(0, hit)}</span>
+      <mark className="fw-hero-live__mark">{clean.slice(hit, hit + target.length)}</mark>
+      <span>{clean.slice(hit + target.length)}</span>
+    </>
+  );
 }
 
 export function LandingScreen({
   onPlay,
   onOpenGuide,
-  hasStoredSession,
   inviteCode = '',
+  user = null,
+  displayName = 'Player',
+  onRequestSignIn,
 }: LandingScreenProps) {
   const [syllable, setSyllable] = useState<string>(() => pickNextFallback(''));
   const [syllableSeq, setSyllableSeq] = useState(0);
   const [input, setInput] = useState('');
   const [flash, setFlash] = useState<'ok' | 'err' | null>(null);
-  const [checking, setChecking] = useState(false);
+  const [streak, setStreak] = useState(0);
+  const [burstKey, setBurstKey] = useState(0);
 
-  const [orbitSeat, setOrbitSeat] = useState(0);
-  const [lexiconIdx, setLexiconIdx] = useState(0);
-  const [selectedBotIdx, setSelectedBotIdx] = useState(2);
-  const [revealed, setRevealed] = useState<{ mechanics: boolean; arena: boolean }>({
-    mechanics: false,
-    arena: false,
-  });
-
+  const pageRef = useRef<HTMLElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const flashTimerRef = useRef<number | null>(null);
   const currentSyllableRef = useRef(syllable);
-  const mechanicsRef = useRef<HTMLElement>(null);
-  const arenaRef = useRef<HTMLElement>(null);
+  const syllableQueueRef = useRef<string[]>([]);
 
   useEffect(() => {
     currentSyllableRef.current = syllable;
@@ -82,59 +126,55 @@ export function LandingScreen({
       window.clearTimeout(flashTimerRef.current);
     }
     setFlash(kind);
+    if (kind === 'ok') {
+      setBurstKey((n) => n + 1);
+    }
     flashTimerRef.current = window.setTimeout(() => {
       setFlash(null);
       flashTimerRef.current = null;
-    }, 380);
+    }, 460);
   }, []);
 
-  const advanceRandomSyllable = useCallback(async (preferred?: string) => {
-    if (preferred) {
-      setSyllable(preferred);
-      setSyllableSeq((n) => n + 1);
-      return;
-    }
-    try {
-      const res = await fetch('/api/practice/syllable');
-      if (res.ok) {
-        const data = (await res.json()) as { syllable?: string };
-        if (data.syllable && data.syllable !== currentSyllableRef.current) {
-          setSyllable(data.syllable.toUpperCase());
-          setSyllableSeq((n) => n + 1);
-          return;
-        }
-      }
-    } catch {
-      // Fallback to local randomized pool
-    }
-    setSyllable((prev) => pickNextFallback(prev));
-    setSyllableSeq((n) => n + 1);
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const res = await fetch('/api/practice/syllable');
-        if (res.ok && !cancelled) {
-          const data = (await res.json()) as { syllable?: string };
-          if (data.syllable && data.syllable !== currentSyllableRef.current) {
-            setSyllable(data.syllable.toUpperCase());
-            setSyllableSeq((n) => n + 1);
+  const refillBuffer = useCallback(() => {
+    if (syllableQueueRef.current.length >= 6) return;
+    void fetch('/api/practice/syllable')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { syllable?: string } | null) => {
+        if (data?.syllable) {
+          const syl = data.syllable.toUpperCase();
+          if (!syllableQueueRef.current.includes(syl)) {
+            syllableQueueRef.current.push(syl);
           }
         }
-      } catch {
-        // Keep initial randomized fallback syllable
-      }
-    })();
+      })
+      .catch(() => {});
+  }, []);
 
+  const advanceRandomSyllable = useCallback(
+    (preferred?: string) => {
+      let nextSyl = preferred?.toUpperCase();
+      if (!nextSyl) {
+        nextSyl =
+          syllableQueueRef.current.shift() ||
+          pickNextFallback(currentSyllableRef.current);
+      }
+      setSyllable(nextSyl);
+      setSyllableSeq((n) => n + 1);
+      refillBuffer();
+    },
+    [refillBuffer],
+  );
+
+  useEffect(() => {
+    // Prime the syllable queue in background on mount
+    refillBuffer();
+    refillBuffer();
     return () => {
-      cancelled = true;
       if (flashTimerRef.current !== null) {
         window.clearTimeout(flashTimerRef.current);
       }
     };
-  }, []);
+  }, [refillBuffer]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -144,177 +184,282 @@ export function LandingScreen({
     return () => window.clearTimeout(timer);
   }, [syllableSeq, advanceRandomSyllable]);
 
-  useEffect(() => {
-    const cycle = window.setInterval(() => {
-      setOrbitSeat((prev) => (prev + 1) % 6);
-      setLexiconIdx((prev) => (prev + 1) % LEXICON_CYCLES.length);
-    }, 1900);
-    return () => window.clearInterval(cycle);
-  }, []);
+  useGSAP(
+    () => {
+      const reduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (reduced) return;
 
-  useEffect(() => {
-    if (typeof IntersectionObserver === 'undefined') {
-      const id = window.setTimeout(() => setRevealed({ mechanics: true, arena: true }), 0);
-      return () => window.clearTimeout(id);
-    }
+      const tl = gsap.timeline({
+        defaults: { ease: 'power3.out', force3D: true },
+      });
+      tl.from('.fw-hero-anim-word', {
+        y: 22,
+        opacity: 0,
+        duration: 0.5,
+        stagger: 0.045,
+        clearProps: 'transform,opacity',
+      })
+        .from(
+          '.fw-hero-anim-fade',
+          {
+            y: 14,
+            opacity: 0,
+            duration: 0.42,
+            stagger: 0.06,
+            clearProps: 'transform,opacity',
+          },
+          '-=0.3',
+        )
+        .from(
+          '.fw-hero-anim-stage',
+          {
+            scale: 0.96,
+            y: 14,
+            opacity: 0,
+            duration: 0.52,
+            clearProps: 'transform,opacity',
+          },
+          '-=0.38',
+        );
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          if (entry.target === mechanicsRef.current) {
-            setRevealed((prev) => (prev.mechanics ? prev : { ...prev, mechanics: true }));
-          } else if (entry.target === arenaRef.current) {
-            setRevealed((prev) => (prev.arena ? prev : { ...prev, arena: true }));
-          }
+      gsap.from('.fw-step-item', {
+        y: 20,
+        opacity: 0,
+        duration: 0.44,
+        stagger: 0.07,
+        ease: 'power2.out',
+        force3D: true,
+        clearProps: 'transform,opacity',
+        scrollTrigger: {
+          trigger: '.fw-steps-strip',
+          start: 'top 90%',
+          once: true,
+        },
+      });
+
+      const bands = gsap.utils.toArray<HTMLElement>('[data-scroll-band]');
+      bands.forEach((band) => {
+        const words = band.querySelectorAll('.fw-gsap-word');
+        const cards = band.querySelectorAll('.fw-landing-panel');
+
+        if (words.length > 0) {
+          gsap.from(words, {
+            y: 18,
+            opacity: 0,
+            duration: 0.44,
+            stagger: 0.032,
+            ease: 'power3.out',
+            force3D: true,
+            clearProps: 'transform,opacity',
+            scrollTrigger: {
+              trigger: band,
+              start: 'top 86%',
+              once: true,
+            },
+          });
         }
-      },
-      { threshold: 0.14 },
-    );
 
-    if (mechanicsRef.current) observer.observe(mechanicsRef.current);
-    if (arenaRef.current) observer.observe(arenaRef.current);
-    return () => observer.disconnect();
-  }, []);
+        if (cards.length > 0) {
+          gsap.from(cards, {
+            y: 22,
+            opacity: 0,
+            duration: 0.46,
+            stagger: 0.075,
+            ease: 'power2.out',
+            force3D: true,
+            clearProps: 'transform,opacity',
+            scrollTrigger: {
+              trigger: band,
+              start: 'top 82%',
+              once: true,
+            },
+          });
+        }
+      });
+    },
+    { scope: pageRef },
+  );
 
-  async function handlePracticeSubmit(event: React.FormEvent<HTMLFormElement>) {
+  function handlePracticeSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (checking) return;
     const word = input.trim().toLowerCase();
     const target = syllable.toLowerCase();
     if (!/^[a-z]{3,24}$/.test(word) || !word.includes(target)) {
+      setStreak(0);
       triggerFlash('err');
       return;
     }
 
-    setChecking(true);
-    try {
-      const res = await fetch('/api/practice/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ word, syllable: target }),
-      });
-      const data = (await res.json().catch(() => null)) as
-        | { valid?: boolean; nextSyllable?: string }
-        | null;
+    // Instant zero-latency response: clear input and advance syllable immediately
+    setInput('');
+    setStreak((s) => s + 1);
+    triggerFlash('ok');
+    advanceRandomSyllable();
+    inputRef.current?.focus();
 
-      if (res.ok && data?.valid) {
-        setInput('');
-        triggerFlash('ok');
-        void advanceRandomSyllable(data.nextSyllable);
-      } else if (!res.ok) {
-        setInput('');
-        triggerFlash('ok');
-        void advanceRandomSyllable();
-      } else {
-        triggerFlash('err');
-      }
-    } catch {
-      setInput('');
-      triggerFlash('ok');
-      void advanceRandomSyllable();
-    } finally {
-      setChecking(false);
-    }
+    // Verify asynchronously in background against English dictionary
+    void fetch('/api/practice/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ word, syllable: target }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { valid?: boolean; nextSyllable?: string } | null) => {
+        if (data && data.valid === false) {
+          setStreak(0);
+          triggerFlash('err');
+        } else if (data?.nextSyllable) {
+          const s = data.nextSyllable.toUpperCase();
+          if (!syllableQueueRef.current.includes(s)) {
+            syllableQueueRef.current.push(s);
+          }
+        }
+      })
+      .catch(() => {});
   }
 
-  const currentLexicon = LEXICON_CYCLES[lexiconIdx];
-  const activeBot = BOT_TIERS_SHOWCASE[selectedBotIdx] ?? BOT_TIERS_SHOWCASE[2];
+  const trimmedInput = input.trim().toUpperCase();
+  const hasMatch = trimmedInput.length > 0 && trimmedInput.includes(syllable.toUpperCase());
 
   return (
-    <main className="fw-page fw-landing-page" aria-labelledby="fw-landing-title">
-      {/* SCROLL 1: Hero & Dark Red-Black Live Practice */}
+    <main ref={pageRef} className="fw-page fw-landing-page" aria-labelledby="fw-landing-title">
+      {/* HERO: Editorial Headline + Interactive Live Syllable Arena */}
       <section className="fw-landing-scroll fw-landing-scroll--hero">
-        <div className="fw-landing-hero">
+        <div className="fw-landing-hero fw-landing-hero--interactive">
           <div className="fw-landing-copy">
-            <p className="fw-kicker fw-kicker--red">Word-Reaction Arena</p>
             <h1 id="fw-landing-title" className="fw-title fw-landing-title">
-              Type fast. <span className="fw-title--accent">Pass the fuse.</span>
+              <span className="fw-gsap-word fw-hero-anim-word">Type&nbsp;</span>
+              <span className="fw-gsap-word fw-hero-anim-word">fast.&nbsp;</span>
+              <span className="fw-gsap-word fw-hero-anim-word fw-title--accent">Pass&nbsp;</span>
+              <span className="fw-gsap-word fw-hero-anim-word fw-title--accent">the&nbsp;</span>
+              <span className="fw-gsap-word fw-hero-anim-word fw-title--accent">fuse.</span>
             </h1>
-            <p className="fw-lead fw-landing-lead">
-              Spot the syllable, enter a real English word, and pass the bomb before its hidden
-              timer detonates. Play solo, with ranked bots, or up to 8 friends.
+            <p className="fw-body fw-landing-lead fw-hero-anim-fade">
+              A real-time syllable word game where a hidden fuse ticks around the table. Spot the
+              prompt, type a valid English word, and pass the pressure before it detonates.
             </p>
-            <div className="fw-landing-actions">
+            <div className="fw-landing-actions fw-hero-anim-fade">
               <button
                 type="button"
                 className="fw-btn fw-btn--primary fw-btn--lg"
                 onClick={onPlay}
-                aria-label={inviteCode ? `Join room ${inviteCode}` : 'Play Fuseword'}
+                aria-label={inviteCode ? `Join room ${inviteCode}` : 'Play Roche'}
               >
                 <Play size={16} aria-hidden="true" />
-                <span>
-                  {hasStoredSession
-                    ? 'Resume Match'
-                    : inviteCode
-                      ? `Join Room ${inviteCode}`
-                      : 'Play Now'}
-                </span>
+                <span>{inviteCode ? `Join ${inviteCode}` : 'Play Now'}</span>
               </button>
-              <button
-                type="button"
-                className="fw-btn fw-btn--ghost fw-btn--lg"
-                onClick={() => mechanicsRef.current?.scrollIntoView({ behavior: 'smooth' })}
-              >
-                <span>See Mechanics</span>
-                <ArrowDown size={15} aria-hidden="true" />
-              </button>
+              {onOpenGuide ? (
+                <button
+                  type="button"
+                  className="fw-btn fw-btn--ghost fw-btn--lg"
+                  onClick={onOpenGuide}
+                >
+                  <BookOpen size={16} aria-hidden="true" />
+                  <span>Guide</span>
+                </button>
+              ) : null}
             </div>
-            {hasStoredSession ? (
-              <p className="fw-landing-resume" role="status">
-                Active session ready — click Resume Match to jump back in.
-              </p>
-            ) : inviteCode ? (
-              <p className="fw-landing-resume" role="status">
-                Invited to room <strong className="fw-mono">{inviteCode}</strong> — click Join to enter.
+            {inviteCode ? (
+              <p className="fw-landing-resume fw-hero-anim-fade" role="status">
+                Room <strong className="fw-mono">{inviteCode}</strong>
               </p>
             ) : null}
           </div>
 
           <aside
-            className={
-              flash === 'ok'
-                ? 'fw-practice-stage fw-practice-stage--ok'
-                : flash === 'err'
-                  ? 'fw-practice-stage fw-practice-stage--err'
-                  : 'fw-practice-stage'
-            }
-            aria-label="Live random syllable practice"
+            className={[
+              'fw-hero-live',
+              'fw-hero-anim-stage',
+              flash === 'ok' ? 'fw-hero-live--ok' : '',
+              flash === 'err' ? 'fw-hero-live--err' : '',
+              hasMatch ? 'fw-hero-live--match' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            aria-label="Live syllable challenge"
+            onClick={() => inputRef.current?.focus()}
           >
-            <div className="fw-practice-stage__top">
-              <span className="fw-practice-stage__label">Live Practice</span>
-              <div className="fw-practice-dots" aria-hidden="true">
-                <span className="fw-practice-dot fw-practice-dot--red" />
-                <span className="fw-practice-dot fw-practice-dot--red" />
-                <span className="fw-practice-dot" />
+            {burstKey > 0 ? (
+              <span key={`burst-${burstKey}`} className="fw-hero-live__burst" aria-hidden="true" />
+            ) : null}
+
+            <div className="fw-hero-live__head">
+              <span className="fw-hero-live__badge">
+                <Flame size={14} aria-hidden="true" />
+                <span>Live</span>
+              </span>
+              <div className="fw-hero-live__tools">
+                {streak > 0 ? (
+                  <span key={`streak-${streak}`} className="fw-hero-live__streak fw-mono">
+                    <Zap size={12} aria-hidden="true" />
+                    <span>{streak}</span>
+                  </span>
+                ) : null}
+                <button
+                  type="button"
+                  className="fw-hero-live__shuffle"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setInput('');
+                    void advanceRandomSyllable();
+                    inputRef.current?.focus();
+                  }}
+                  aria-label="Next syllable"
+                  title="Next syllable"
+                >
+                  <Shuffle size={14} aria-hidden="true" />
+                </button>
               </div>
             </div>
 
-            <div className="fw-practice-stage__center" aria-live="polite">
-              <div key={syllableSeq} className="fw-practice-tiles" aria-label={`Syllable ${syllable}`}>
+            <div className="fw-hero-live__stage" aria-live="polite">
+              <div className="fw-hero-live__halo" aria-hidden="true" />
+              <div key={syllableSeq} className="fw-hero-live__tiles" aria-label={`Syllable ${syllable}`}>
                 {syllable.split('').map((ch, idx) => (
                   <span
                     key={`${syllableSeq}-${idx}`}
-                    className="fw-practice-tile"
-                    style={{ animationDelay: `${idx * 35}ms` }}
+                    className={
+                      hasMatch
+                        ? 'fw-hero-live__tile fw-hero-live__tile--lit'
+                        : 'fw-hero-live__tile'
+                    }
+                    style={{ animationDelay: `${idx * 55}ms` }}
                   >
                     {ch}
                   </span>
                 ))}
               </div>
+              <div className="fw-hero-live__preview fw-mono" aria-hidden="true">
+                {trimmedInput ? renderMatchedWord(trimmedInput, syllable) : '\u00A0'}
+              </div>
             </div>
 
-            <form className="fw-practice-form" onSubmit={handlePracticeSubmit}>
+            <div className="fw-hero-live__fuse" aria-hidden="true">
+              <span
+                key={`fuse-${syllableSeq}`}
+                className="fw-hero-live__fuse-fill"
+                style={{ animationDuration: `${PRACTICE_ROTATE_MS}ms` }}
+              />
+            </div>
+
+            <form
+              className="fw-practice-form"
+              onSubmit={(e) => void handlePracticeSubmit(e)}
+              onClick={(e) => e.stopPropagation()}
+            >
               <label className="fw-visually-hidden" htmlFor="fw-demo-word">
-                Enter a word containing {syllable}
+                Word containing {syllable}
               </label>
               <input
+                ref={inputRef}
                 id="fw-demo-word"
                 className="fw-input fw-mono fw-practice-input"
                 type="text"
                 value={input}
                 onChange={(event) => setInput(event.target.value)}
-                placeholder=""
+                placeholder={syllable}
                 autoComplete="off"
                 autoCapitalize="none"
                 spellCheck={false}
@@ -323,8 +468,7 @@ export function LandingScreen({
               <button
                 type="submit"
                 className="fw-btn fw-btn--primary fw-practice-submit"
-                disabled={checking}
-                aria-label="Submit practice word"
+                aria-label="Submit word"
               >
                 <CornerDownLeft size={16} aria-hidden="true" />
               </button>
@@ -336,44 +480,34 @@ export function LandingScreen({
           <div className="fw-step-item">
             <span className="fw-step-item__num fw-step-item__num--red">01</span>
             <h2 className="fw-step-item__title">Catch the syllable</h2>
-            <p className="fw-body">
-              Match the live 2- or 3-letter prompt inside any valid English word.
-            </p>
+            <p className="fw-small">Every turn reveals a fresh 2–4 letter prompt at the center of the table.</p>
           </div>
           <div className="fw-step-item">
             <span className="fw-step-item__num fw-step-item__num--red">02</span>
             <h2 className="fw-step-item__title">Pass the fuse</h2>
-            <p className="fw-body">
-              Send a fresh word before the hidden fuse detonates. Repeats are locked.
-            </p>
+            <p className="fw-small">Submit any valid, unused word containing that syllable to keep the fuse moving.</p>
           </div>
           <div className="fw-step-item">
             <span className="fw-step-item__num fw-step-item__num--red">03</span>
             <h2 className="fw-step-item__title">Outlast the table</h2>
-            <p className="fw-body">
-              Each blast costs one life. Hold your nerve until you are last standing.
-            </p>
+            <p className="fw-small">Hold the bomb when the hidden timer runs out and you lose a life.</p>
           </div>
         </section>
       </section>
 
-      {/* SCROLL 2: Live Arena Mechanics & Rule Engine */}
+      {/* SCROLL 2: Arena Systems */}
       <section
-        ref={mechanicsRef}
-        className={
-          revealed.mechanics
-            ? 'fw-landing-scroll fw-scroll-band fw-scroll-band--visible'
-            : 'fw-landing-scroll fw-scroll-band'
-        }
+        data-scroll-band
+        className="fw-landing-scroll fw-scroll-band fw-scroll-band--visible"
         aria-labelledby="fw-home-mechanics-title"
       >
         <div className="fw-landing-band-head">
-          <p className="fw-kicker fw-kicker--red">Arena Systems</p>
           <h2 id="fw-home-mechanics-title" className="fw-title fw-landing-band-title">
-            Built for split-second turns.
+            {splitWords('Built for split-second turns.')}
           </h2>
-          <p className="fw-lead">
-            Every round mixes hidden fuse tension, strict dictionary validation, and evolving table constraints.
+          <p className="fw-body">
+            Every round mixes hidden fuse timing, deep dictionary validation, and escalating rule
+            shifts so no two matches play alike.
           </p>
         </div>
 
@@ -383,36 +517,14 @@ export function LandingScreen({
               <span className="fw-landing-panel__icon" aria-hidden="true">
                 <Flame size={17} />
               </span>
-              <div>
-                <h3 className="fw-h3">Hidden Fuse Orbit</h3>
-                <span className="fw-small">Variable timers · Instant handoffs</span>
-              </div>
+              <h3 className="fw-h3">Hidden Fuse Orbit</h3>
             </div>
-
-            <div className="fw-home-orbit" aria-hidden="true">
-              <div className="fw-home-orbit__ring" />
-              {[0, 1, 2, 3, 4, 5].map((idx) => (
-                <div
-                  key={idx}
-                  className={
-                    orbitSeat === idx
-                      ? 'fw-home-orbit__seat fw-home-orbit__seat--active'
-                      : 'fw-home-orbit__seat'
-                  }
-                  style={{ '--seat-deg': `${idx * 60}deg` } as React.CSSProperties}
-                >
-                  <span className="fw-mono">P{idx + 1}</span>
-                </div>
-              ))}
-              <div className="fw-home-orbit__core">
-                <RotateCw size={16} className="fw-gv-spin-slow" />
-                <span className="fw-mono fw-home-orbit__syl">{currentLexicon.syl}</span>
-              </div>
-            </div>
-
-            <p className="fw-body">
-              Nobody knows the exact second the spark detonates. Fast passes keep heat moving around the ring.
+            <p className="fw-small">
+              The fuse length stays concealed while the active seat rotates around the ring. Every
+              accepted word buys breathing room and raises the stakes.
             </p>
+
+            <HomeOrbitWidget />
           </article>
 
           <article className="fw-landing-panel">
@@ -420,34 +532,14 @@ export function LandingScreen({
               <span className="fw-landing-panel__icon" aria-hidden="true">
                 <Layers size={17} />
               </span>
-              <div>
-                <h3 className="fw-h3">275k Lexicon Matcher</h3>
-                <span className="fw-small">Prefix · Infix · Suffix lock</span>
-              </div>
+              <h3 className="fw-h3">275k Lexicon</h3>
             </div>
-
-            <div className="fw-home-lexicon" aria-hidden="true">
-              <div className="fw-gv-tiles" key={`home-lex-${lexiconIdx}`}>
-                {currentLexicon.syl.split('').map((ch, idx) => (
-                  <span
-                    key={idx}
-                    className="fw-gv-tile"
-                    style={{ animationDelay: `${idx * 45}ms` }}
-                  >
-                    {ch}
-                  </span>
-                ))}
-              </div>
-              <div className="fw-gv-word fw-mono">
-                <span>{currentLexicon.before}</span>
-                <mark className="fw-gv-mark">{currentLexicon.hit}</mark>
-                <span>{currentLexicon.after}</span>
-              </div>
-            </div>
-
-            <p className="fw-body">
-              Every valid word is locked for the rest of the match so players must dig deeper each lap.
+            <p className="fw-small">
+              Server-verified English vocabulary with live substring highlighting and duplicate-word
+              protection across the full match.
             </p>
+
+            <HomeLexiconWidget />
           </article>
 
           <article className="fw-landing-panel">
@@ -455,16 +547,20 @@ export function LandingScreen({
               <span className="fw-landing-panel__icon" aria-hidden="true">
                 <Shield size={17} />
               </span>
-              <div>
-                <h3 className="fw-h3">Evolving Rule Matrix</h3>
-                <span className="fw-small">Word Climb · Last Letter · Life Regain</span>
-              </div>
+              <h3 className="fw-h3">Evolving Rules</h3>
             </div>
+            <p className="fw-small">
+              Tune fuse speed, minimum word length, target mode, and alphabet recovery bonuses that
+              reward full-letter streaks with an extra life.
+            </p>
 
             <div className="fw-home-bars" aria-hidden="true">
               {[38, 54, 68, 84, 100].map((pct, i) => (
                 <div key={i} className="fw-home-bars__col">
-                  <span className="fw-home-bars__fill" style={{ height: `${pct}%` }} />
+                  <span
+                    className="fw-home-bars__fill"
+                    style={{ transform: `scaleY(${pct / 100})` }}
+                  />
                 </div>
               ))}
               <div className="fw-home-heal-pill">
@@ -472,80 +568,36 @@ export function LandingScreen({
                 <span className="fw-mono">+1 LIFE</span>
               </div>
             </div>
-
-            <p className="fw-body">
-              Raise minimum letters dynamically, force letter chains, and reward streak plays with life heals.
-            </p>
           </article>
         </div>
       </section>
 
-      {/* SCROLL 3: Ranked AI Bots, Table Scaling & Launch */}
+      {/* SCROLL 3: Play Solo or Together */}
       <section
-        ref={arenaRef}
-        className={
-          revealed.arena
-            ? 'fw-landing-scroll fw-scroll-band fw-scroll-band--visible'
-            : 'fw-landing-scroll fw-scroll-band'
-        }
+        data-scroll-band
+        className="fw-landing-scroll fw-scroll-band fw-scroll-band--visible"
         aria-labelledby="fw-home-bots-title"
       >
         <div className="fw-landing-band-head">
-          <p className="fw-kicker fw-kicker--red">Table Intelligence</p>
           <h2 id="fw-home-bots-title" className="fw-title fw-landing-band-title">
-            Practice solo or scale to 8 seats.
+            {splitWords('Solo or up to 8 seats.')}
           </h2>
-          <p className="fw-lead">
-            Add graded AI opponents on demand or invite friends into a private rulebook in one click.
+          <p className="fw-body">
+            Warm up solo, jump straight into a live match, or host a private table for friends with custom rules.
           </p>
         </div>
 
         <div className="fw-landing-arena-grid">
-          <article className="fw-landing-panel fw-landing-bot-showcase">
+          <article className="fw-landing-panel">
             <div className="fw-landing-panel__head">
               <span className="fw-landing-panel__icon" aria-hidden="true">
                 <Bot size={17} />
               </span>
-              <div>
-                <h3 className="fw-h3">Adaptive Bot Tiers</h3>
-                <span className="fw-small">Tap a tier to inspect reaction profile</span>
-              </div>
+              <h3 className="fw-h3">Practice &amp; Private Tables</h3>
             </div>
-
-            <div className="fw-profile-tabs" role="tablist" aria-label="AI Bot Tiers">
-              {BOT_TIERS_SHOWCASE.map((tier, idx) => (
-                <button
-                  key={tier.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selectedBotIdx === idx}
-                  className={selectedBotIdx === idx ? 'fw-tab-btn fw-tab-btn--active' : 'fw-tab-btn'}
-                  onClick={() => setSelectedBotIdx(idx)}
-                >
-                  {tier.name}
-                </button>
-              ))}
-            </div>
-
-            <div className="fw-home-bot-meter">
-              <div className="fw-home-bot-stat">
-                <span className="fw-small">Response Pace</span>
-                <strong className="fw-mono">{activeBot.speed}</strong>
-              </div>
-              <div className="fw-home-bot-stat">
-                <span className="fw-small">Lexicon Depth</span>
-                <strong className="fw-mono">{activeBot.vocab}%</strong>
-              </div>
-            </div>
-
-            <div className="fw-home-bot-bar-track" aria-hidden="true">
-              <div
-                className="fw-home-bot-bar-fill"
-                style={{ transform: `scaleX(${activeBot.vocab / 100})` }}
-              />
-            </div>
-
-            <p className="fw-body">{activeBot.note}</p>
+            <p className="fw-small">
+              Build your rhythm offline, tune every round rule in a custom lobby, and play at your own pace before stepping into live tables.
+            </p>
           </article>
 
           <article className="fw-landing-panel fw-landing-cta-panel">
@@ -553,14 +605,11 @@ export function LandingScreen({
               <span className="fw-landing-panel__icon" aria-hidden="true">
                 <Users size={17} />
               </span>
-              <div>
-                <h3 className="fw-h3">Ready for the table?</h3>
-                <span className="fw-small">Solo 1P · Duel 2P · Group up to 8</span>
-              </div>
+              <h3 className="fw-h3">Enter Arena</h3>
             </div>
-
             <p className="fw-body">
-              Start immediately in a public match, launch a Solo custom lobby with auto-scaling bots, or open the interactive Guide to inspect every rule.
+              Play instantly as a guest with your saved handle, or sign in anytime to track match
+              history, add friends, and send direct lobby invites.
             </p>
 
             <div className="fw-landing-cta-actions">
@@ -570,7 +619,7 @@ export function LandingScreen({
                 onClick={onPlay}
               >
                 <Play size={16} aria-hidden="true" />
-                <span>{hasStoredSession ? 'Resume Match' : 'Enter Arena'}</span>
+                <span>Play Now</span>
               </button>
               {onOpenGuide ? (
                 <button
@@ -579,7 +628,7 @@ export function LandingScreen({
                   onClick={onOpenGuide}
                 >
                   <BookOpen size={16} aria-hidden="true" />
-                  <span>Open Guide</span>
+                  <span>Guide</span>
                   <ArrowRight size={15} aria-hidden="true" />
                 </button>
               ) : null}
@@ -587,6 +636,21 @@ export function LandingScreen({
           </article>
         </div>
       </section>
+
+      <HomeFeedbackSection
+        user={user}
+        displayName={displayName}
+        onRequestSignIn={onRequestSignIn}
+      />
+
+      <footer className="fw-landing-footer" aria-label="Copyright and attributions">
+        <span>© 2026 Roche</span>
+        <div className="fw-landing-footer__links">
+          <span>Avatars: DiceBear (CC BY 4.0 / CC0)</span>
+          <span>Dictionary: an-array-of-english-words (MIT)</span>
+          <span>Fonts: SIL OFL</span>
+        </div>
+      </footer>
     </main>
   );
 }
