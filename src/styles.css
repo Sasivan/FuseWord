@@ -10389,3 +10389,209 @@ body:hover::-webkit-scrollbar-thumb,
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.fw-home-feedback__guest-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 560px) {
+  .fw-home-feedback__guest-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Admin Feedback Console */
+.fw-admin-stats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.fw-admin-stat-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--fw-border);
+  border-radius: var(--fw-radius-sm);
+  background: var(--fw-surface);
+  color: var(--fw-text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.fw-admin-stat-card:hover {
+  border-color: var(--fw-border-strong);
+  background: var(--fw-surface-2);
+}
+
+.fw-admin-stat-card--active {
+  border-color: var(--fw-spark);
+  background: color-mix(in srgb, var(--fw-spark) 8%, var(--fw-surface));
+}
+
+.fw-admin-stat-card__label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fw-text-2);
+}
+
+.fw-admin-stat-card__val {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--fw-text);
+}
+
+.fw-admin-stat-card__val--open {
+  color: var(--fw-spark);
+}
+
+.fw-admin-stat-card__val--resolved {
+  color: var(--fw-ok);
+}
+
+.fw-admin-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.fw-admin-search {
+  position: relative;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.fw-admin-search__icon {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--fw-muted);
+  pointer-events: none;
+}
+
+.fw-admin-search__input {
+  width: 100%;
+  padding-left: 32px;
+}
+
+.fw-admin-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.fw-admin-filter-select {
+  min-width: 138px;
+}
+
+.fw-admin-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--fw-text-2);
+  cursor: pointer;
+  user-select: none;
+}
+
+.fw-admin-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--fw-spark) 45%, var(--fw-border-strong));
+  border-radius: var(--fw-radius-sm);
+  background: color-mix(in srgb, var(--fw-spark) 8%, var(--fw-surface-2));
+}
+
+.fw-admin-bulk-bar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.fw-feedback-item--selected {
+  border-color: var(--fw-spark);
+  background: color-mix(in srgb, var(--fw-spark) 5%, var(--fw-surface-2));
+}
+
+.fw-feedback-sender-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--fw-border-strong);
+  background: var(--fw-surface);
+  color: var(--fw-text-2);
+}
+
+.fw-feedback-sender-tag--guest {
+  color: var(--fw-spark);
+  border-color: color-mix(in srgb, var(--fw-spark) 40%, var(--fw-border-strong));
+}
+
+.fw-feedback-email-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fw-text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.fw-feedback-email-btn:hover {
+  border-color: var(--fw-border-strong);
+  background: var(--fw-surface);
+  color: var(--fw-text);
+}
+
+.fw-admin-unsaved {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--fw-spark);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.fw-admin-delete-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fw-btn--danger {
+  border-color: color-mix(in srgb, var(--fw-err) 55%, var(--fw-border-strong));
+  background: color-mix(in srgb, var(--fw-err) 14%, var(--fw-surface));
+  color: var(--fw-err);
+}
+
+.fw-btn--danger:hover:not(:disabled) {
+  border-color: var(--fw-err);
+  background: var(--fw-err);
+  color: #ffffff;
+}
+
+@media (max-width: 780px) {
+  .fw-admin-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

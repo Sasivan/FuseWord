@@ -633,12 +633,13 @@ export function ProfileScreen({
           {isAdmin ? (
             <button
               type="button"
-              className="fw-icon-box-btn"
+              className="fw-btn fw-btn--primary fw-btn--sm"
               onClick={() => setSubView('admin')}
               aria-label="Open admin feedback console"
-              title="Admin Feedback"
+              title="Admin Feedback Console"
             >
-              <Shield size={16} aria-hidden="true" />
+              <Shield size={14} aria-hidden="true" />
+              <span>Admin Panel</span>
             </button>
           ) : (
             <button
@@ -695,13 +696,15 @@ export function ProfileScreen({
               <h1 id="fw-profile-title" className="fw-h2">
                 {activeDisplayName}
               </h1>
-              <span
-                className="fw-player-tag fw-league-badge"
-                style={{ borderColor: league.tier.color, color: league.tier.color }}
-              >
-                <RankIcon tier={league.tier.id} size={14} />
-                <span>{rankLabel}</span>
-              </span>
+              {user ? (
+                <span
+                  className="fw-player-tag fw-league-badge"
+                  style={{ borderColor: league.tier.color, color: league.tier.color }}
+                >
+                  <RankIcon tier={league.tier.id} size={14} />
+                  <span>{rankLabel}</span>
+                </span>
+              ) : null}
             </div>
             <p className="fw-small" style={{ margin: 0 }}>
               {bioInput || 'Ready to defuse syllables under pressure.'}
@@ -761,7 +764,7 @@ export function ProfileScreen({
       </section>
 
       {/* Competitive Valorant-Style League Showcase */}
-      {(() => {
+      {user ? (() => {
         const inspectedTier = selectedTierId
           ? LEAGUE_TIERS.find((t) => t.id === selectedTierId) ?? null
           : null;
@@ -939,7 +942,7 @@ export function ProfileScreen({
             </div>
           </section>
         );
-      })()}
+      })() : null}
 
       {user && !user.emailVerified ? (
         <div className="fw-card fw-verify-banner" role="status">
@@ -1155,14 +1158,16 @@ export function ProfileScreen({
                         <span className="fw-social-row__text">
                           <span className="fw-social-row__name fw-name-with-rank">
                             <span>{friend.displayName}</span>
-                            <RankIcon
-                              tier={deriveLeagueLabelFromAggregate(
-                                friend.wins,
-                                friend.bestScore,
-                                friend.matchesPlayed,
-                              )}
-                              size={14}
-                            />
+                            {user ? (
+                              <RankIcon
+                                tier={deriveLeagueLabelFromAggregate(
+                                  friend.wins,
+                                  friend.bestScore,
+                                  friend.matchesPlayed,
+                                )}
+                                size={14}
+                              />
+                            ) : null}
                           </span>
                           <span className="fw-small fw-mono">
                             Best {friend.bestScore.toLocaleString('en-US')} · {friend.wins}W
@@ -1334,10 +1339,10 @@ export function ProfileScreen({
                           <span className="fw-social-row__text">
                             <span className="fw-social-row__name fw-name-with-rank">
                               <span>{player.displayName}</span>
-                              <RankIcon tier={player.rankLabel} size={14} />
+                              {user ? <RankIcon tier={player.rankLabel} size={14} /> : null}
                             </span>
                             <span className="fw-small fw-mono">
-                              {player.rankLabel} · Best {player.bestScore.toLocaleString('en-US')}
+                              {user ? `${player.rankLabel} · ` : ''}Best {player.bestScore.toLocaleString('en-US')}
                             </span>
                           </span>
                         </button>
@@ -1462,20 +1467,22 @@ export function ProfileScreen({
                               ? 'Victory'
                               : `Rank #${item.rank}/${item.totalPlayers}`}
                         </span>
-                        {rankDelta ? (
-                          <span
-                            className={
-                              rankDelta.deltaRR >= 0
-                                ? 'fw-league-delta fw-league-delta--up fw-mono'
-                                : 'fw-league-delta fw-league-delta--down fw-mono'
-                            }
-                            title={`Placement #${rankDelta.rank}/${rankDelta.totalPlayers} · ${rankDelta.ratingAfter} RR after match`}
-                          >
-                            {rankDelta.deltaRR >= 0 ? `+${rankDelta.deltaRR}` : rankDelta.deltaRR} RR
-                          </span>
-                        ) : (
-                          <span className="fw-cookie-history__unranked fw-mono">Unranked</span>
-                        )}
+                        {user ? (
+                          rankDelta ? (
+                            <span
+                              className={
+                                rankDelta.deltaRR >= 0
+                                  ? 'fw-league-delta fw-league-delta--up fw-mono'
+                                  : 'fw-league-delta fw-league-delta--down fw-mono'
+                              }
+                              title={`Placement #${rankDelta.rank}/${rankDelta.totalPlayers} · ${rankDelta.ratingAfter} RR after match`}
+                            >
+                              {rankDelta.deltaRR >= 0 ? `+${rankDelta.deltaRR}` : rankDelta.deltaRR} RR
+                            </span>
+                          ) : (
+                            <span className="fw-cookie-history__unranked fw-mono">Unranked</span>
+                          )
+                        ) : null}
                         <span className="fw-cookie-history__code fw-mono">
                           {item.roomCode}
                         </span>
@@ -1507,7 +1514,7 @@ export function ProfileScreen({
                         {totalHumans} {totalHumans === 1 ? 'player' : 'players'}
                         {(item.botCount ?? 0) > 0 ? ` · ${item.botCount} bot${item.botCount === 1 ? '' : 's'}` : ''}
                       </span>
-                      {rankDelta ? (
+                      {user && rankDelta ? (
                         <>
                           <span>·</span>
                           <span className="fw-mono">→ {rankDelta.ratingAfter.toLocaleString('en-US')} RR</span>
@@ -1537,7 +1544,13 @@ export function ProfileScreen({
                         {item.standings.map((player, idx) => (
                           <span key={`${item.id}-${player.name}-${idx}`} className="fw-cookie-history__player">
                             <span className="fw-mono">#{idx + 1}</span> {player.name}
-                            {player.botLabel ? ` (${player.botLabel})` : ''}:{' '}
+                            {user
+                              ? player.botLabel
+                                ? ` (${player.botLabel})`
+                                : ''
+                              : player.isBot
+                                ? ' (Bot)'
+                                : ''}:{' '}
                             <span className="fw-mono">{player.score}</span>{' '}
                             <span className={player.lives > 0 ? 'fw-cookie-history__alive' : 'fw-cookie-history__out'}>
                               ({player.lives > 0 ? `${player.lives}♥` : 'Out'})

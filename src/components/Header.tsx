@@ -12,6 +12,7 @@ import {
   LogOut,
   Moon,
   Settings,
+  Shield,
   Sun,
   User,
   UserPlus,
@@ -58,6 +59,8 @@ type HeaderProps = {
   onAcceptFriendRequest?: (request: FriendRequestItem) => Promise<void> | void;
   onDeclineFriendRequest?: (request: FriendRequestItem) => Promise<void> | void;
   onOpenAdminFeedback?: () => void;
+  adminOpenCount?: number;
+  adminOpen?: boolean;
   previewNotifOpen?: boolean;
 };
 
@@ -92,6 +95,8 @@ export function Header({
   onAcceptFriendRequest,
   onDeclineFriendRequest,
   onOpenAdminFeedback,
+  adminOpenCount = 0,
+  adminOpen = false,
   previewNotifOpen = false,
 }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -228,7 +233,7 @@ export function Header({
               type="button"
               role="menuitem"
               className={
-                profileOpen
+                profileOpen && !adminOpen
                   ? 'fw-header-menu__item fw-header-menu__item--active'
                   : 'fw-header-menu__item'
               }
@@ -243,6 +248,27 @@ export function Header({
                 <span>{isSignedIn ? 'Profile' : 'Sign in / Profile'}</span>
               </span>
             </button>
+
+            {onOpenAdminFeedback ? (
+              <button
+                type="button"
+                role="menuitem"
+                className={
+                  adminOpen
+                    ? 'fw-header-menu__item fw-header-menu__item--active'
+                    : 'fw-header-menu__item'
+                }
+                onClick={() => runAndClose(onOpenAdminFeedback)}
+              >
+                <span className="fw-header-menu__left">
+                  <Shield size={15} aria-hidden="true" />
+                  <span>Admin</span>
+                </span>
+                {adminOpenCount > 0 ? (
+                  <span className="fw-header-menu__count fw-mono">{adminOpenCount}</span>
+                ) : null}
+              </button>
+            ) : null}
 
             <button
               type="button"

@@ -555,27 +555,35 @@ export function LobbyScreen({
 
                   {iAmHost ? (
                     <div className="fw-bot-add-bar">
-                      <label className="fw-visually-hidden" htmlFor="fw-new-bot-tier">
-                        Bot skill rank
-                      </label>
-                      <CustomSelect
-                        id="fw-new-bot-tier"
-                        ariaLabel="Bot skill rank"
-                        size="sm"
-                        align="right"
-                        value={newBotTier}
-                        disabled={isArming || playerCount >= 8}
-                        options={BOT_ADD_OPTIONS}
-                        onChange={(val) => setNewBotTier(val as BotTierId | 'random')}
-                        title="Select skill rank for next bot"
-                        className="fw-bot-tier-cselect"
-                      />
+                      {signedIn ? (
+                        <>
+                          <label className="fw-visually-hidden" htmlFor="fw-new-bot-tier">
+                            Bot skill rank
+                          </label>
+                          <CustomSelect
+                            id="fw-new-bot-tier"
+                            ariaLabel="Bot skill rank"
+                            size="sm"
+                            align="right"
+                            value={newBotTier}
+                            disabled={isArming || playerCount >= 8}
+                            options={BOT_ADD_OPTIONS}
+                            onChange={(val) => setNewBotTier(val as BotTierId | 'random')}
+                            title="Select skill rank for next bot"
+                            className="fw-bot-tier-cselect"
+                          />
+                        </>
+                      ) : null}
                       <button
                         type="button"
                         className="fw-icon-box-btn"
-                        onClick={() => onAddBot(newBotTier === 'random' ? undefined : newBotTier)}
+                        onClick={() =>
+                          onAddBot(
+                            signedIn && newBotTier !== 'random' ? newBotTier : undefined,
+                          )
+                        }
                         disabled={isArming || playerCount >= 8}
-                        aria-label="Add ranked bot"
+                        aria-label="Add bot"
                         title="Add bot"
                       >
                         <Bot size={16} aria-hidden="true" />
@@ -596,7 +604,7 @@ export function LobbyScreen({
                     if (player.id === myPlayerId) roleMeta.push('You');
                     if (player.isHost) roleMeta.push('Host');
                     if (player.isBot) {
-                      if (player.botGradeLabel && !iAmHost) {
+                      if (signedIn && player.botGradeLabel && !iAmHost) {
                         roleMeta.push(player.botGradeLabel);
                       } else {
                         roleMeta.push('Bot');
@@ -664,7 +672,7 @@ export function LobbyScreen({
                               ) : (
                                 <span className="fw-roster-row__nick">{player.nickname}</span>
                               )}
-                              {player.isBot ? (
+                              {signedIn && player.isBot ? (
                                 <RankIcon
                                   tier={player.botGradeLabel ?? player.botTier ?? 'bronze'}
                                   size={14}
@@ -684,7 +692,7 @@ export function LobbyScreen({
                         </div>
 
                         <div className="fw-roster-row__right">
-                          {player.isBot && iAmHost ? (
+                          {signedIn && player.isBot && iAmHost ? (
                             <CustomSelect
                               size="inline"
                               align="right"

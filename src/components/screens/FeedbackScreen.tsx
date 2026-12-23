@@ -36,9 +36,11 @@ export function FeedbackScreen({
   onBack,
 }: FeedbackScreenProps) {
   const [category, setCategory] = useState<FeedbackCategory>('gameplay');
+  const [guestName, setGuestName] = useState('');
+  const [guestEmail, setGuestEmail] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
-  const [loadingList, setLoadingList] = useState(false);
+  const [loadingList, setLoadingList] = useState(() => Boolean(user));
   const [myFeedback, setMyFeedback] = useState<FeedbackDoc[]>([]);
   const [notice, setNoticeRaw] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const setNotice = useCallback((next: { kind: 'ok' | 'err'; text: string } | null) => {
@@ -55,10 +57,8 @@ export function FeedbackScreen({
     }
   }, []);
 
-  const canSubmit = Boolean(user && user.emailVerified);
-
   const refreshList = useCallback(async () => {
-    if (!user || !user.emailVerified) {
+    if (!user) {
       setMyFeedback([]);
       return;
     }
@@ -74,7 +74,7 @@ export function FeedbackScreen({
   }, [user, setNotice]);
 
   useEffect(() => {
-    if (!user || !user.emailVerified) return;
+    if (!user) return;
     let active = true;
     void loadMyFeedback(user.uid)
       .then((items) => {
@@ -94,7 +94,6 @@ export function FeedbackScreen({
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canSubmit) return;
     if (message.trim().length < 5) {
       setNotice({ kind: 'err', text: 'Please enter at least 5 characters.' });
       return;
@@ -105,7 +104,8 @@ export function FeedbackScreen({
       const created = await submitUserFeedback({
         category,
         message,
-        authorName: displayName,
+        authorName: user ? displayName : guestName.trim() || displayName || 'Guest',
+        authorEmail: user ? undefined : guestEmail.trim(),
       });
       setMessage('');
       setMyFeedback((prev) => [created, ...prev]);
@@ -135,7 +135,7 @@ export function FeedbackScreen({
           </button>
         </div>
 
-        {canSubmit ? (
+        {user ? (
           <button
             type="button"
             className="fw-icon-box-btn"
@@ -155,134 +155,153 @@ export function FeedbackScreen({
           Send Feedback
         </h1>
         <p className="fw-body">
-          Share bug reports, rule ideas, or matchmaking suggestions directly with the developer.
+          Share bug reports, rule ideas, or matchmaking suggestions directly with the developer — no account required.
         </p>
       </div>
 
-      {!user ? (
-        <section className="fw-card fw-stack-sm">
-          <h2 className="fw-h3">Sign in required</h2>
-          <p className="fw-body">
-            Please sign in with Google or a verified email account on your Profile page to send feedback and track admin responses.
-          </p>
-          <div>
-            <button type="button" className="fw-btn fw-btn--primary" onClick={onBack}>
-              Go to Sign In
-            </button>
+      <div className="fw-profile-grid">
+        <section className="fw-card fw-stack" aria-label="Submit feedback form">
+          <div className="fw-stack-sm" style={{ gap: 2 }}>
+            <h2 className="fw-h3 fw-history__title">
+              <MessageSquare size={16} aria-hidden="true" />
+              <span>New Message</span>
+            </h2>
+            <p className="fw-small">
+              {user ? (
+                <>
+                  Sending as <strong className="fw-identity-inline__name">{displayName}</strong>
+                </>
+              ) : (
+                'Name and email are optional for guests.'
+              )}
+            </p>
           </div>
-        </section>
-      ) : !user.emailVerified ? (
-        <section className="fw-card fw-stack-sm">
-          <h2 className="fw-h3">Verify your email</h2>
-          <p className="fw-body">
-            Verify your account email on the Profile screen before submitting feedback.
-          </p>
-          <div>
-            <button type="button" className="fw-btn fw-btn--primary" onClick={onBack}>
-              Back to Profile
-            </button>
-          </div>
-        </section>
-      ) : (
-        <div className="fw-profile-grid">
-          <section className="fw-card fw-stack" aria-label="Submit feedback form">
-            <div className="fw-stack-sm" style={{ gap: 2 }}>
-              <h2 className="fw-h3 fw-history__title">
-                <MessageSquare size={16} aria-hidden="true" />
-                <span>New Message</span>
-              </h2>
-              <p className="fw-small">
-                Sending as <strong className="fw-identity-inline__name">{displayName}</strong>
-              </p>
-            </div>
 
-            {notice ? (
-              <p
-                className={notice.kind === 'err' ? 'fw-feedback-error' : 'fw-feedback-ok'}
-                role="status"
-              >
-                {notice.text}
-              </p>
+          {notice ? (
+            <p
+              className={notice.kind === 'err' ? 'fw-feedback-error' : 'fw-feedback-ok'}
+              role="status"
+            >
+              {notice.text}
+            </p>
+          ) : null}
+
+          <form className="fw-stack-sm" onSubmit={handleSubmit}>
+            {!user ? (
+              <div className="fw-home-feedback__guest-row">
+                <label className="fw-field">
+                  <span className="fw-field-label">Name (optional)</span>
+                  <input
+                    type="text"
+                    className="fw-input"
+                    maxLength={24}
+                    value={guestName}
+                    onChange={(e) => setGuestName(e.target.value)}
+                    placeholder={displayName && displayName !== 'Player' ? displayName : 'Guest'}
+                    disabled={busy}
+                  />
+                </label>
+                <label className="fw-field">
+                  <span className="fw-field-label">Email (optional)</span>
+                  <input
+                    type="email"
+                    className="fw-input"
+                    maxLength={128}
+                    value={guestEmail}
+                    onChange={(e) => setGuestEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    disabled={busy}
+                  />
+                </label>
+              </div>
             ) : null}
 
-            <form className="fw-stack-sm" onSubmit={handleSubmit}>
-              <label className="fw-field-label" htmlFor="fw-fb-category">
-                Category
-              </label>
-              <CustomSelect
-                id="fw-fb-category"
-                ariaLabel="Feedback category"
-                value={category}
-                disabled={busy}
-                options={CATEGORY_OPTIONS}
-                onChange={(val) => setCategory(val as FeedbackCategory)}
-              />
+            <label className="fw-field-label" htmlFor="fw-fb-category">
+              Category
+            </label>
+            <CustomSelect
+              id="fw-fb-category"
+              ariaLabel="Feedback category"
+              value={category}
+              disabled={busy}
+              options={CATEGORY_OPTIONS}
+              onChange={(val) => setCategory(val as FeedbackCategory)}
+            />
 
-              <label className="fw-field-label" htmlFor="fw-fb-message">
-                Message (5–1500 characters)
-              </label>
-              <textarea
-                id="fw-fb-message"
-                className="fw-textarea"
-                rows={6}
-                minLength={5}
-                maxLength={1500}
-                required
-                value={message}
-                onChange={(e) => setMessage(e.target.value)}
-                placeholder="Describe what happened, what felt great, or what should improve..."
-                disabled={busy}
-              />
+            <label className="fw-field-label" htmlFor="fw-fb-message">
+              Message (5–1500 characters)
+            </label>
+            <textarea
+              id="fw-fb-message"
+              className="fw-textarea"
+              rows={6}
+              minLength={5}
+              maxLength={1500}
+              required
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              placeholder="Describe what happened, what felt great, or what should improve..."
+              disabled={busy}
+            />
 
-              <button
-                type="submit"
-                className="fw-btn fw-btn--primary fw-btn--block"
-                disabled={busy || message.trim().length < 5}
-              >
-                <SendHorizontal size={15} aria-hidden="true" />
-                <span>{busy ? 'Sending…' : 'Submit Feedback'}</span>
-              </button>
-            </form>
-          </section>
+            <button
+              type="submit"
+              className="fw-btn fw-btn--primary fw-btn--block"
+              disabled={busy || message.trim().length < 5}
+            >
+              <SendHorizontal size={15} aria-hidden="true" />
+              <span>{busy ? 'Sending…' : 'Submit Feedback'}</span>
+            </button>
+          </form>
+        </section>
 
-          <section className="fw-card fw-stack" aria-label="Your submitted feedback">
-            <div className="fw-stack-sm" style={{ gap: 2 }}>
-              <h2 className="fw-h3">Your Submissions ({myFeedback.length})</h2>
-              <p className="fw-small">Track status and developer replies.</p>
-            </div>
+        <section className="fw-card fw-stack" aria-label="Your submitted feedback">
+          <div className="fw-stack-sm" style={{ gap: 2 }}>
+            <h2 className="fw-h3">
+              {user ? `Your Submissions (${myFeedback.length})` : `Sent This Session (${myFeedback.length})`}
+            </h2>
+            <p className="fw-small">
+              {user
+                ? 'Track status and developer replies.'
+                : 'Sign in if you want to track status and developer replies across sessions.'}
+            </p>
+          </div>
 
-            {loadingList ? (
-              <p className="fw-small">Loading your submissions…</p>
-            ) : myFeedback.length === 0 ? (
-              <p className="fw-history__empty">You have not submitted any feedback yet.</p>
-            ) : (
-              <ul className="fw-feedback-list">
-                {myFeedback.map((item) => (
-                  <li key={item.id} className="fw-feedback-item">
-                    <div className="fw-feedback-item__head">
-                      <span className="fw-feedback-item__cat fw-mono">
-                        {CATEGORY_LABELS[item.category]}
-                      </span>
-                      <span className={`fw-feedback-status fw-feedback-status--${item.status}`}>
-                        {item.status.toUpperCase()}
-                      </span>
-                    </div>
-                    <p className="fw-feedback-item__msg">{item.message}</p>
-                    {item.adminNote ? (
-                      <p className="fw-feedback-item__note">
-                        <strong>Admin reply:</strong> {item.adminNote}
-                      </p>
-                    ) : null}
-                    <span className="fw-small">
-                      {new Date(item.createdAtMs).toLocaleString()}
+          {loadingList ? (
+            <p className="fw-small">Loading your submissions…</p>
+          ) : myFeedback.length === 0 ? (
+            <p className="fw-history__empty">
+              {user
+                ? 'You have not submitted any feedback yet.'
+                : 'Messages you send during this session will appear here.'}
+            </p>
+          ) : (
+            <ul className="fw-feedback-list">
+              {myFeedback.map((item) => (
+                <li key={item.id} className="fw-feedback-item">
+                  <div className="fw-feedback-item__head">
+                    <span className="fw-feedback-item__cat fw-mono">
+                      {CATEGORY_LABELS[item.category]}
                     </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        </div>
-      )}
+                    <span className={`fw-feedback-status fw-feedback-status--${item.status}`}>
+                      {item.status.toUpperCase()}
+                    </span>
+                  </div>
+                  <p className="fw-feedback-item__msg">{item.message}</p>
+                  {item.adminNote ? (
+                    <p className="fw-feedback-item__note">
+                      <strong>Admin reply:</strong> {item.adminNote}
+                    </p>
+                  ) : null}
+                  <span className="fw-small">
+                    {new Date(item.createdAtMs).toLocaleString()}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
     </main>
   );
 }

@@ -1284,6 +1284,8 @@ export function ScreenRouter() {
         onUpdateSettings={() => {}}
         onReturnToLobby={() => {}}
         readOnly
+        isSignedIn={Boolean(authUser)}
+        myUid={authUser?.uid ?? null}
         initialWordLog={replayArchive.wordLog}
         onBackFromReplay={() => {
           setReplayArchiveId(null);
@@ -1576,7 +1578,8 @@ export function ScreenRouter() {
           setGuideOpen(false);
           setHistoryOpen(false);
           setReplayArchiveId(null);
-          setProfileOpen((prev) => !prev);
+          setProfileInitialSubView('overview');
+          setProfileOpen((prev) => (profileInitialSubView === 'admin' ? true : !prev));
         }}
         profileOpen={showingProfile}
         nickname={nickname}
@@ -1610,6 +1613,10 @@ export function ScreenRouter() {
         onOpenAdminFeedback={
           isAdmin
             ? () => {
+                if (inActiveMatch) {
+                  setInMatchGuardOpen(true);
+                  return;
+                }
                 setGuideOpen(false);
                 setHistoryOpen(false);
                 setReplayArchiveId(null);
@@ -1617,6 +1624,10 @@ export function ScreenRouter() {
                 setProfileOpen(true);
               }
             : undefined
+        }
+        adminOpen={showingProfile && profileInitialSubView === 'admin'}
+        adminOpenCount={
+          isAdmin ? adminFeedbackItems.filter((item) => item.status === 'open').length : 0
         }
       />
       <AuthModal

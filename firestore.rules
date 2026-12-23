@@ -927,21 +927,32 @@ service cloud.firestore {
 
     match /feedback/{feedbackId} {
       allow get: if isValidId(feedbackId)
-        && isVerifiedUser()
-        && (existing().uid == request.auth.uid || isAdmin());
+        && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
 
-      allow list: if isVerifiedUser()
-        && (isAdmin() || resource.data.uid == request.auth.uid);
+      allow list: if isAdmin()
+        || (isSignedIn() && resource.data.uid == request.auth.uid);
 
-      allow create: if isVerifiedUser()
-        && isValidId(feedbackId)
+      allow create: if isValidId(feedbackId)
         && isValidFeedback(incoming())
-        && incoming().uid == request.auth.uid
         && incoming().status == 'open'
         && incoming().adminNote == ''
-        && (request.auth.token.email == null || incoming().authorEmail == request.auth.token.email)
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isSignedIn()
+            && incoming().uid == request.auth.uid
+            && (request.auth.token.email == null || incoming().authorEmail == request.auth.token.email)
+          )
+          || (
+            !isSignedIn()
+            && incoming().uid == 'guest'
+            && (
+              incoming().authorEmail == ''
+              || incoming().authorEmail.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+            )
+          )
+        );
 
       allow update: if isAdmin()
         && isValidId(feedbackId)

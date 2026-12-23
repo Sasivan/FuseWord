@@ -404,7 +404,13 @@ export function HistoryScreen({
                       {item.standings.map((player, idx) => (
                         <span key={`${item.id}-${player.name}-${idx}`} className="fw-cookie-history__player">
                           <span className="fw-mono">#{idx + 1}</span> {player.name}
-                          {player.botLabel ? ` (${player.botLabel})` : ''}:{' '}
+                          {user
+                            ? player.botLabel
+                              ? ` (${player.botLabel})`
+                              : ''
+                            : player.isBot
+                              ? ' (Bot)'
+                              : ''}:{' '}
                           <span className="fw-mono">{player.score}</span>{' '}
                           <span className={player.lives > 0 ? 'fw-cookie-history__alive' : 'fw-cookie-history__out'}>
                             ({player.lives > 0 ? `${player.lives}♥` : 'Out'})

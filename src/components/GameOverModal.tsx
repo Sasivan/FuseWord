@@ -351,7 +351,7 @@ export function GameOverModal({
   const matchKey = `${snapshot.roomCode}:${snapshot.round}`;
 
   const [liveRank] = useState<LiveRankTransition | null>(() => {
-    if (!me) return null;
+    if (!isSignedIn || !me) return null;
 
     const placement = Math.max(1, ordered.findIndex((p) => p.id === me.id) + 1);
     const botCount = players.filter((p) => p.isBot).length;
@@ -546,7 +546,7 @@ export function GameOverModal({
           </div>
         ) : (
           <div className="fw-gameover-modal__body">
-            {liveRank ? <LiveRankBar transition={liveRank} /> : null}
+            {isSignedIn && liveRank ? <LiveRankBar transition={liveRank} /> : null}
 
             <ol className="fw-gameover-standings" aria-label="Final standings">
               {ordered.map((player, index) => {
@@ -592,7 +592,7 @@ export function GameOverModal({
                           ) : (
                             player.nickname
                           )}
-                          {player.isBot ? (
+                          {isSignedIn && player.isBot ? (
                             <RankIcon
                               tier={player.botGradeLabel ?? player.botTier ?? 'bronze'}
                               size={14}
@@ -604,7 +604,7 @@ export function GameOverModal({
                         </span>
                         <span className="fw-gameover-row__meta">
                           {player.isBot
-                            ? `${player.botGradeLabel ?? 'Bot'} · `
+                            ? `${isSignedIn ? (player.botGradeLabel ?? 'Bot') : 'Bot'} · `
                             : ''}
                           {player.lives > 0
                             ? `${player.lives} ${player.lives === 1 ? 'life' : 'lives'}`

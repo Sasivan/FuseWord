@@ -406,7 +406,7 @@ export function InviteFriendsPanel({
                       <span className="fw-social-row__text">
                         <span className="fw-social-row__name">{player.displayName}</span>
                         <span className="fw-small">
-                          {player.rankLabel} · Best {player.bestScore}
+                          {signedIn ? `${player.rankLabel} · ` : ''}Best {player.bestScore}
                         </span>
                       </span>
                     </button>
@@ -426,7 +426,7 @@ export function InviteFriendsPanel({
                       <span className="fw-social-row__text">
                         <span className="fw-social-row__name">{player.displayName}</span>
                         <span className="fw-small">
-                          {player.rankLabel} · Best {player.bestScore}
+                          {signedIn ? `${player.rankLabel} · ` : ''}Best {player.bestScore}
                         </span>
                       </span>
                     </div>

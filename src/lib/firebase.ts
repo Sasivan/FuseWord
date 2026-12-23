@@ -33,6 +33,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
   type Timestamp,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -640,27 +641,43 @@ function toFeedbackDoc(id: string, raw: Record<string, unknown>): FeedbackDoc {
   };
 }
 
+const GUEST_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export async function submitUserFeedback(params: {
   category: FeedbackCategory;
   message: string;
   authorName: string;
+  authorEmail?: string;
 }): Promise<FeedbackDoc> {
   const user = auth.currentUser;
-  if (!user || !user.emailVerified) {
-    throw new Error('Please sign in with a verified account to submit feedback.');
-  }
   const cleanMessage = params.message.trim().slice(0, 1500);
   if (cleanMessage.length < 5) {
     throw new Error('Feedback message must be at least 5 characters.');
   }
 
+  let uid = 'guest';
+  let authorEmail = '';
+  let authorName = clampDisplayName(params.authorName || 'Guest', 'Guest');
+
+  if (user) {
+    uid = user.uid;
+    authorName = clampDisplayName(params.authorName || user.displayName || 'Player', 'Player');
+    authorEmail = (user.email ?? '').trim().slice(0, 128);
+  } else if (params.authorEmail) {
+    const trimmedEmail = params.authorEmail.trim().slice(0, 128);
+    if (trimmedEmail.length > 0) {
+      if (!GUEST_EMAIL_RE.test(trimmedEmail)) {
+        throw new Error('Please enter a valid email address or leave it blank.');
+      }
+      authorEmail = trimmedEmail;
+    }
+  }
+
   const feedbackId = `fb_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
   const path = `feedback/${feedbackId}`;
-  const authorName = clampDisplayName(params.authorName || user.displayName || 'Player', 'Player');
-  const authorEmail = (user.email ?? '').trim().slice(0, 128);
 
   const payload = {
-    uid: user.uid,
+    uid,
     authorName,
     authorEmail,
     category: params.category,
@@ -675,7 +692,7 @@ export async function submitUserFeedback(params: {
     await setDoc(doc(db, 'feedback', feedbackId), payload);
     return {
       id: feedbackId,
-      uid: user.uid,
+      uid,
       authorName,
       authorEmail,
       category: params.category,
@@ -706,7 +723,7 @@ export async function loadMyFeedback(uid: string): Promise<FeedbackDoc[]> {
 export async function loadAllFeedbackAdmin(): Promise<FeedbackDoc[]> {
   const path = `feedback`;
   try {
-    const q = query(collection(db, 'feedback'), orderBy('createdAt', 'desc'), limit(100));
+    const q = query(collection(db, 'feedback'), orderBy('createdAt', 'desc'), limit(250));
     const snap = await getDocs(q);
     return snap.docs.map((d) => toFeedbackDoc(d.id, d.data() as Record<string, unknown>));
   } catch (error) {
@@ -730,12 +747,52 @@ export async function updateFeedbackStatusAdmin(
   }
 }
 
+export async function bulkUpdateFeedbackStatusAdmin(
+  feedbackIds: string[],
+  status: FeedbackStatus,
+): Promise<void> {
+  const uniqueIds = Array.from(new Set(feedbackIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return;
+  try {
+    const chunkSize = 400;
+    for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+      const batch = writeBatch(db);
+      for (const id of uniqueIds.slice(i, i + chunkSize)) {
+        batch.update(doc(db, 'feedback', id), {
+          status,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'feedback');
+  }
+}
+
 export async function deleteFeedbackAdmin(feedbackId: string): Promise<void> {
   const path = `feedback/${feedbackId}`;
   try {
     await deleteDoc(doc(db, 'feedback', feedbackId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function bulkDeleteFeedbackAdmin(feedbackIds: string[]): Promise<void> {
+  const uniqueIds = Array.from(new Set(feedbackIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return;
+  try {
+    const chunkSize = 400;
+    for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+      const batch = writeBatch(db);
+      for (const id of uniqueIds.slice(i, i + chunkSize)) {
+        batch.delete(doc(db, 'feedback', id));
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'feedback');
   }
 }
 
@@ -748,7 +805,7 @@ export function subscribeAdminFeedback(
     onItems([]);
     return () => {};
   }
-  const q = query(collection(db, 'feedback'), orderBy('createdAt', 'desc'), limit(25));
+  const q = query(collection(db, 'feedback'), orderBy('createdAt', 'desc'), limit(50));
   return onSnapshot(
     q,
     (snap) => {

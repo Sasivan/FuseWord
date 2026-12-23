@@ -1,6 +1,6 @@
 import { memo, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { CheckCircle2, LogIn, MessageSquare, SendHorizontal } from 'lucide-react';
+import { CheckCircle2, MessageSquare, SendHorizontal } from 'lucide-react';
 import {
   submitUserFeedback,
   type FeedbackCategory,
@@ -24,23 +24,19 @@ const CATEGORY_OPTIONS: CustomSelectOption[] = [
 export const HomeFeedbackSection = memo(function HomeFeedbackSection({
   user = null,
   displayName = 'Player',
-  onRequestSignIn,
 }: HomeFeedbackSectionProps) {
   const [category, setCategory] = useState<FeedbackCategory>('gameplay');
+  const [guestName, setGuestName] = useState('');
+  const [guestEmail, setGuestEmail] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const [errorText, setErrorText] = useState('');
 
-  const canSubmit = Boolean(user && user.emailVerified);
   const charCount = message.length;
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canSubmit) {
-      onRequestSignIn?.();
-      return;
-    }
     const trimmed = message.trim();
     if (trimmed.length < 5) {
       setErrorText('Please enter at least 5 characters.');
@@ -55,7 +51,10 @@ export const HomeFeedbackSection = memo(function HomeFeedbackSection({
       await submitUserFeedback({
         category,
         message: trimmed,
-        authorName: displayName || user?.displayName || 'Player',
+        authorName: user
+          ? displayName || user.displayName || 'Player'
+          : guestName.trim() || displayName || 'Guest',
+        authorEmail: user ? undefined : guestEmail.trim(),
       });
       setMessage('');
       setSent(true);
@@ -95,8 +94,8 @@ export const HomeFeedbackSection = memo(function HomeFeedbackSection({
           Help shape Roche.
         </h2>
         <p className="fw-body">
-          Spotted a bug, lag, or balance tweak? Share it directly here — every note is saved to
-          our database and alerts the admin inbox right away.
+          Spotted a bug, lag, or balance tweak? Anyone can share feedback right here — no account
+          needed. Every note goes straight to the admin inbox.
         </p>
       </div>
 
@@ -110,13 +109,11 @@ export const HomeFeedbackSection = memo(function HomeFeedbackSection({
           </div>
           <p className="fw-small">
             Include the screen or mode where you noticed something so we can verify and ship fixes
-            faster. Verified accounts submit directly to our live inbox.
+            faster.{' '}
+            {user
+              ? `Sending as ${displayName || user.displayName || 'Player'}.`
+              : 'Name and email are optional for guests.'}
           </p>
-          {user && !user.emailVerified ? (
-            <p className="fw-feedback-error fw-small">
-              Please verify your account email in Profile to submit feedback.
-            </p>
-          ) : null}
           {sent ? (
             <div className="fw-home-feedback__ok" role="status">
               <CheckCircle2 size={15} aria-hidden="true" />
@@ -131,6 +128,38 @@ export const HomeFeedbackSection = memo(function HomeFeedbackSection({
         </div>
 
         <form className="fw-home-feedback__form" onSubmit={handleSubmit}>
+          {!user ? (
+            <div className="fw-home-feedback__guest-row">
+              <label className="fw-field">
+                <span className="fw-field__label">Name (optional)</span>
+                <input
+                  type="text"
+                  className="fw-input"
+                  maxLength={24}
+                  disabled={busy}
+                  value={guestName}
+                  placeholder={displayName && displayName !== 'Player' ? displayName : 'Guest'}
+                  onChange={(e) => setGuestName(e.target.value)}
+                />
+              </label>
+              <label className="fw-field">
+                <span className="fw-field__label">Email (optional)</span>
+                <input
+                  type="email"
+                  className="fw-input"
+                  maxLength={128}
+                  disabled={busy}
+                  value={guestEmail}
+                  placeholder="you@example.com"
+                  onChange={(e) => {
+                    setGuestEmail(e.target.value);
+                    if (errorText) setErrorText('');
+                  }}
+                />
+              </label>
+            </div>
+          ) : null}
+
           <div className="fw-home-feedback__row">
             <label className="fw-field fw-home-feedback__cat">
               <span className="fw-field__label">Category</span>
@@ -154,12 +183,8 @@ export const HomeFeedbackSection = memo(function HomeFeedbackSection({
               rows={3}
               maxLength={1500}
               value={message}
-              disabled={busy || !canSubmit}
-              placeholder={
-                canSubmit
-                  ? 'Tell us what felt smooth, buggy, or what you want added next…'
-                  : 'Sign in with a verified account to send feedback…'
-              }
+              disabled={busy}
+              placeholder="Tell us what felt smooth, buggy, or what you want added next…"
               onChange={(e) => {
                 setMessage(e.target.value);
                 if (errorText) setErrorText('');
@@ -169,25 +194,14 @@ export const HomeFeedbackSection = memo(function HomeFeedbackSection({
           </label>
 
           <div className="fw-home-feedback__actions">
-            {canSubmit ? (
-              <button
-                type="submit"
-                className="fw-btn fw-btn--primary"
-                disabled={busy || message.trim().length < 5}
-              >
-                <SendHorizontal size={15} aria-hidden="true" />
-                <span>{busy ? 'Sending…' : 'Send Feedback'}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="fw-btn fw-btn--primary"
-                onClick={() => onRequestSignIn?.()}
-              >
-                <LogIn size={15} aria-hidden="true" />
-                <span>Sign In to Send</span>
-              </button>
-            )}
+            <button
+              type="submit"
+              className="fw-btn fw-btn--primary"
+              disabled={busy || message.trim().length < 5}
+            >
+              <SendHorizontal size={15} aria-hidden="true" />
+              <span>{busy ? 'Sending…' : 'Send Feedback'}</span>
+            </button>
           </div>
         </form>
       </div>

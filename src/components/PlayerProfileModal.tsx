@@ -359,23 +359,25 @@ function PlayerProfileModalBody({
               <div className="fw-player-modal__name-row">
                 <h2 id="fw-player-modal-name" className="fw-h2 fw-name-with-rank">
                   <span>{profile?.displayName ?? target.nickname}</span>
-                  <RankIcon
-                    tier={profile?.isBot ? (profile.botGradeLabel ?? 'bronze') : (profile?.rankLabel ?? 'unranked')}
-                    size={18}
-                    glow
-                  />
+                  {myUid ? (
+                    <RankIcon
+                      tier={profile?.isBot ? (profile.botGradeLabel ?? 'bronze') : (profile?.rankLabel ?? 'unranked')}
+                      size={18}
+                      glow
+                    />
+                  ) : null}
                 </h2>
                 {profile?.isBot ? (
                   <span className="fw-player-tag">
                     <Bot size={12} aria-hidden="true" />
-                    <span>{profile.botGradeLabel ?? 'Bot'}</span>
+                    <span>{myUid ? (profile.botGradeLabel ?? 'Bot') : 'Bot'}</span>
                   </span>
-                ) : (
+                ) : myUid ? (
                   <span className="fw-player-tag">
                     <RankIcon tier={profile?.rankLabel ?? 'unranked'} size={13} />
                     <span>{profile?.rankLabel ?? 'Unranked'}</span>
                   </span>
-                )}
+                ) : null}
               </div>
 
               <div className="fw-player-modal__status-row">
@@ -385,12 +387,14 @@ function PlayerProfileModalBody({
                 />
                 <span className="fw-small">
                   {profile?.isBot
-                    ? `${profile.botGradeLabel ?? 'Bronze'} Rank`
+                    ? myUid
+                      ? `${profile.botGradeLabel ?? 'Bronze'} Rank`
+                      : 'AI Contender'
                     : isSelf
                       ? 'Your Public Profile'
                       : profile?.onlineStatus === 'in-lobby'
                         ? 'In Lobby'
-                        : 'Verified Player'}
+                        : 'Player'}
                 </span>
               </div>
             </div>

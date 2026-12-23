@@ -1309,9 +1309,11 @@ export function GameScreen({
                         ? awaitingChoice
                           ? `Pass the bomb to ${player.name}`
                           : `Aim pass at ${player.name}`
-                        : player.isBot && player.botGradeLabel
+                        : player.isBot && (isSignedIn ?? Boolean(myUid)) && player.botGradeLabel
                           ? `${player.name} · ${player.botGradeLabel}${player.botCountry ? ` · ${player.botCountry}` : ''}`
-                          : undefined
+                          : player.isBot && player.botCountry
+                            ? `${player.name} · ${player.botCountry}`
+                            : undefined
                     }
                     aria-label={
                       isHolder
@@ -1631,7 +1633,7 @@ export function GameScreen({
                           )}
                           {player.id === myPlayerId ? ' (YOU)' : ''}
                         </span>
-                        {player.isBot ? (
+                        {(isSignedIn ?? Boolean(myUid)) && player.isBot ? (
                           <RankIcon
                             tier={player.botGradeLabel ?? 'bronze'}
                             size={14}

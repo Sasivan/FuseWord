@@ -355,20 +355,20 @@
       "properties": {
         "uid": {
           "type": "string",
-          "description": "Firebase Authentication UID of the submitting user.",
+          "description": "Firebase Authentication UID of the submitting user, or 'guest' for anonymous visitor submissions.",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "authorName": {
           "type": "string",
-          "description": "Display nickname of the user submitting feedback.",
+          "description": "Display nickname of the player or guest submitting feedback.",
           "minLength": 1,
           "maxLength": 32
         },
         "authorEmail": {
           "type": "string",
-          "description": "Verified email address of the submitting user, visible only to the author and admin.",
+          "description": "Email address of the submitting user (or optional contact email for guests), visible only to the author and admin.",
           "minLength": 0,
           "maxLength": 128
         },
