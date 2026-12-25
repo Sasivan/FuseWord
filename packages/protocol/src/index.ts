@@ -504,7 +504,8 @@ export type ErrorCode =
   | 'not-holder'
   | 'not-enough-players'
   | 'invalid-nickname'
-  | 'resume-failed';
+  | 'resume-failed'
+  | 'rate-limited';
 
 export type ErrorMessage = {
   v: ProtocolVersion;

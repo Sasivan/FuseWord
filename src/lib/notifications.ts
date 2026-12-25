@@ -182,6 +182,11 @@ export function describeSocketError(code: ErrorCode): { title: string; detail: s
         title: 'Not in a room',
         detail: 'Join or create a room first.',
       };
+    case 'rate-limited':
+      return {
+        title: 'Too many requests',
+        detail: 'Please slow down and try again in a moment.',
+      };
     case 'malformed-message':
       return {
         title: 'Change rejected',

@@ -364,7 +364,7 @@ export function Header({
                 className="fw-header__logo-img fw-logo-asset--dark"
               />
               <img
-                src="/assets/aistudio/image_bf453f42.png"
+                src="/brand-mark.png"
                 alt=""
                 className="fw-header__logo-img fw-header__logo-img--light fw-logo-asset--light"
               />

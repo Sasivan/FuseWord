@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { checkUsernameInFirestore } from './firebase.js';
+import { API_BASE_URL } from './socket.js';
 
 const CLIENT_TOKEN_KEY = 'fuseword.clientToken';
 
@@ -80,7 +81,7 @@ export async function claimServerUsername(
     return { ok: false, reason: 'invalid' };
   }
   try {
-    const res = await fetch('/api/username/claim', {
+    const res = await fetch(`${API_BASE_URL}/api/username/claim`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -126,7 +127,7 @@ export async function checkUsernameAvailability(
   const token = getClientUsernameToken();
   const [serverOutcome, firestoreOutcome] = await Promise.allSettled([
     fetch(
-      `/api/username/check?name=${encodeURIComponent(format.cleaned)}&token=${encodeURIComponent(token)}`,
+      `${API_BASE_URL}/api/username/check?name=${encodeURIComponent(format.cleaned)}&token=${encodeURIComponent(token)}`,
       { signal: options?.signal },
     ).then(async (res) => {
       if (!res.ok) return { available: true, reason: undefined } as const;

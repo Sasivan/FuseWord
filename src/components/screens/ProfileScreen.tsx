@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { User } from 'firebase/auth';
 import {
@@ -76,8 +76,11 @@ import {
 import type { ProfileModalTarget } from '../PlayerProfileModal.js';
 import { type AppThemeId } from '../../lib/light-mode.js';
 import { FeedbackScreen } from './FeedbackScreen.js';
-import { AdminFeedbackScreen } from './AdminFeedbackScreen.js';
 import { pushNotification } from '../../lib/notifications.js';
+
+const AdminFeedbackScreen = lazy(() =>
+  import('./AdminFeedbackScreen.js').then((m) => ({ default: m.AdminFeedbackScreen })),
+);
 
 type ProfileScreenProps = {
   user: User | null;
@@ -335,10 +338,12 @@ export function ProfileScreen({
 
   if (subView === 'admin' && isAdmin) {
     return (
-      <AdminFeedbackScreen
-        adminEmail={user?.email ?? ADMIN_EMAIL}
-        onBack={() => setSubView('overview')}
-      />
+      <Suspense fallback={<div className="min-h-screen bg-slate-950" />}>
+        <AdminFeedbackScreen
+          adminEmail={user?.email ?? ADMIN_EMAIL}
+          onBack={() => setSubView('overview')}
+        />
+      </Suspense>
     );
   }
 

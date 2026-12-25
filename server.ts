@@ -40,10 +40,6 @@ function isOriginAllowed(origin: string | undefined, hostHeader: string | undefi
     }
   }
 
-  if (parsed.hostname.endsWith('.run.app')) {
-    return true;
-  }
-
   if (
     !isProduction &&
     (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
@@ -155,6 +151,41 @@ async function start(): Promise<void> {
   handlers.attach(io);
 
   app.use(express.json({ limit: '16kb' }));
+
+  // Express CORS middleware for all /api/* routes
+  app.use('/api', (req, res, next) => {
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+    const forwardedHost =
+      typeof req.headers['x-forwarded-host'] === 'string'
+        ? req.headers['x-forwarded-host']
+        : undefined;
+    const host = typeof req.headers.host === 'string' ? req.headers.host : undefined;
+    const allowed = isOriginAllowed(origin, forwardedHost ?? host);
+
+    if (allowed && origin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    }
+
+    if (req.method === 'OPTIONS') {
+      if (!allowed && origin) {
+        res.status(403).end();
+        return;
+      }
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      res.setHeader('Access-Control-Max-Age', '86400');
+      res.status(204).end();
+      return;
+    }
+
+    if (origin && !allowed) {
+      res.status(403).json({ error: 'forbidden_origin', message: 'Cross-origin request blocked.' });
+      return;
+    }
+
+    next();
+  });
 
   const practiceLimiter = createIpRateLimiter(120, 20);
   const usernameCheckLimiter = createIpRateLimiter(20, 1.5);

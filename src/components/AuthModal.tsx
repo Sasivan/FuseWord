@@ -169,7 +169,7 @@ function AuthModalBody({
                 className="fw-auth-split__logo fw-logo-asset--dark"
               />
               <img
-                src="/assets/aistudio/image_bf453f42.png"
+                src="/brand-mark.png"
                 alt=""
                 className="fw-auth-split__logo fw-auth-split__logo--light fw-logo-asset--light"
               />

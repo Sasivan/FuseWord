@@ -20,4 +20,33 @@ export default defineConfig({
       '@fuseword/engine': fileURLToPath(new URL('./packages/engine/src/index.ts', import.meta.url)),
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/react/') || id.includes('node_modules/react-dom/')) {
+            return 'react-vendor';
+          }
+          if (id.includes('node_modules/firebase/') || id.includes('node_modules/@firebase/')) {
+            return 'firebase-vendor';
+          }
+          if (id.includes('node_modules/tone/')) {
+            return 'tone-vendor';
+          }
+          if (id.includes('node_modules/gsap/') || id.includes('node_modules/@gsap/')) {
+            return 'gsap-vendor';
+          }
+          if (id.includes('node_modules/socket.io-client/')) {
+            return 'socket-vendor';
+          }
+          if (id.includes('node_modules/@dicebear/')) {
+            return 'dicebear-vendor';
+          }
+          if (id.includes('node_modules/lucide-react/')) {
+            return 'lucide-vendor';
+          }
+        },
+      },
+    },
+  },
 })

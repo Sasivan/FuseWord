@@ -28,6 +28,9 @@ import {
 
 export const MESSAGE_EVENT = 'message';
 
+export const SESSION_WATCHERS_ROOM = 'session-watchers';
+export const SESSION_HISTORY_THROTTLE_MS = 2000;
+
 const MESSAGE_BUCKET_CAPACITY = 60;
 const MESSAGE_BUCKET_REFILL_PER_SECOND = 10;
 const JOIN_BUCKET_CAPACITY = 10;
@@ -121,6 +124,9 @@ export function createLobbyHandlers(
     return snap;
   }
 
+  let sessionHistoryThrottleTimer: ReturnType<typeof setTimeout> | null = null;
+  let sessionHistoryPending = false;
+
   function sendSessionHistory(socket: Socket): void {
     socket.emit(MESSAGE_EVENT, {
       v: PROTOCOL_VERSION,
@@ -129,13 +135,30 @@ export function createLobbyHandlers(
     } satisfies ServerMessage);
   }
 
-  function broadcastSessionHistory(): void {
+  function emitSessionHistoryToWatchers(): void {
     if (!ioRef) return;
-    ioRef.emit(MESSAGE_EVENT, {
+    ioRef.to(SESSION_WATCHERS_ROOM).emit(MESSAGE_EVENT, {
       v: PROTOCOL_VERSION,
       type: 'session-history',
       sessions: service.listSessions(),
     } satisfies ServerMessage);
+  }
+
+  function broadcastSessionHistory(): void {
+    if (!ioRef) return;
+    if (sessionHistoryThrottleTimer !== null) {
+      sessionHistoryPending = true;
+      return;
+    }
+    emitSessionHistoryToWatchers();
+    sessionHistoryThrottleTimer = setTimeout(() => {
+      sessionHistoryThrottleTimer = null;
+      if (sessionHistoryPending) {
+        sessionHistoryPending = false;
+        emitSessionHistoryToWatchers();
+      }
+    }, SESSION_HISTORY_THROTTLE_MS);
+    sessionHistoryThrottleTimer.unref?.();
   }
 
   function syncHistoryFromLobby(lobby: Lobby): void {
@@ -632,6 +655,7 @@ export function createLobbyHandlers(
 
     switch (message.type) {
       case 'list-sessions': {
+        void socket.join(SESSION_WATCHERS_ROOM);
         sendSessionHistory(socket);
         return;
       }
@@ -644,7 +668,7 @@ export function createLobbyHandlers(
         }
 
         if (!tryConsume(bucketFor(joinBuckets, socket.id, JOIN_BUCKET_CAPACITY, JOIN_BUCKET_REFILL_PER_SECOND), nowMs)) {
-          socket.emit(MESSAGE_EVENT, errorMessage('malformed-message'));
+          socket.emit(MESSAGE_EVENT, errorMessage('rate-limited'));
           return;
         }
 
@@ -666,6 +690,7 @@ export function createLobbyHandlers(
           if ('error' in service.addBot(lobby, nowMs)) break;
         }
 
+        void socket.leave(SESSION_WATCHERS_ROOM);
         socket.join(lobby.code);
         sendWelcome(socket, lobby.code, member.id, member.resumeToken);
         broadcastRoomState(lobby.code, true);
@@ -680,7 +705,7 @@ export function createLobbyHandlers(
         }
 
         if (!tryConsume(bucketFor(joinBuckets, socket.id, JOIN_BUCKET_CAPACITY, JOIN_BUCKET_REFILL_PER_SECOND), nowMs)) {
-          socket.emit(MESSAGE_EVENT, errorMessage('malformed-message'));
+          socket.emit(MESSAGE_EVENT, errorMessage('rate-limited'));
           return;
         }
 
@@ -735,6 +760,7 @@ export function createLobbyHandlers(
           resumeToken = created.member.resumeToken;
         }
 
+        void socket.leave(SESSION_WATCHERS_ROOM);
         socket.join(lobby.code);
         sendWelcome(socket, lobby.code, memberId, resumeToken);
         evaluateCountdown(lobby);
@@ -750,7 +776,7 @@ export function createLobbyHandlers(
         }
 
         if (!tryConsume(bucketFor(joinBuckets, socket.id, JOIN_BUCKET_CAPACITY, JOIN_BUCKET_REFILL_PER_SECOND), nowMs)) {
-          socket.emit(MESSAGE_EVENT, errorMessage('malformed-message'));
+          socket.emit(MESSAGE_EVENT, errorMessage('rate-limited'));
           return;
         }
 
@@ -806,6 +832,7 @@ export function createLobbyHandlers(
           matches.get(lobby.code)?.addLatePlayer(result.member, nowMs);
         }
 
+        void socket.leave(SESSION_WATCHERS_ROOM);
         socket.join(lobby.code);
         sendWelcome(socket, lobby.code, result.member.id, result.member.resumeToken);
         if (lobby.phase === 'lobby' || lobby.phase === 'countdown') {
@@ -822,7 +849,7 @@ export function createLobbyHandlers(
         }
 
         if (!tryConsume(bucketFor(joinBuckets, socket.id, JOIN_BUCKET_CAPACITY, JOIN_BUCKET_REFILL_PER_SECOND), nowMs)) {
-          socket.emit(MESSAGE_EVENT, errorMessage('malformed-message'));
+          socket.emit(MESSAGE_EVENT, errorMessage('rate-limited'));
           return;
         }
 
@@ -842,6 +869,7 @@ export function createLobbyHandlers(
           lobby.hostId = member.id;
         }
         service.bindSocket(lobby, member, socket.id, nowMs);
+        void socket.leave(SESSION_WATCHERS_ROOM);
         socket.join(lobby.code);
         matches.get(lobby.code)?.resumeFromRejoin(member.id, nowMs);
         sendWelcome(socket, lobby.code, member.id, member.resumeToken);
@@ -1109,6 +1137,7 @@ export function createLobbyHandlers(
           return;
         }
 
+        void socket.join(SESSION_WATCHERS_ROOM);
         detachSocketFromRoom(socket, nowMs, { keepIfBots: true });
         sendSessionHistory(socket);
         return;
@@ -1262,6 +1291,7 @@ export function createLobbyHandlers(
 
     io.on('connection', (socket) => {
       console.log(`[fuseword] client connected: ${socket.id}`);
+      void socket.join(SESSION_WATCHERS_ROOM);
       sendSessionHistory(socket);
 
       socket.on(MESSAGE_EVENT, (raw: unknown) => {
@@ -1272,7 +1302,7 @@ export function createLobbyHandlers(
           MESSAGE_BUCKET_REFILL_PER_SECOND,
         );
         if (!tryConsume(bucket, Date.now())) {
-          socket.emit(MESSAGE_EVENT, errorMessage('malformed-message'));
+          socket.emit(MESSAGE_EVENT, errorMessage('rate-limited'));
           return;
         }
 
@@ -1312,6 +1342,11 @@ export function createLobbyHandlers(
     if (sweepTimer !== null) {
       clearInterval(sweepTimer);
       sweepTimer = null;
+    }
+    if (sessionHistoryThrottleTimer !== null) {
+      clearTimeout(sessionHistoryThrottleTimer);
+      sessionHistoryThrottleTimer = null;
+      sessionHistoryPending = false;
     }
   }
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { User } from 'firebase/auth';
 import type { Socket } from 'socket.io-client';
 import {
@@ -104,9 +104,16 @@ import { LandingScreen } from './screens/LandingScreen.js';
 import { UsernameGateScreen } from './screens/UsernameGateScreen.js';
 import { MenuScreen, type MenuIntent } from './screens/MenuScreen.js';
 import { MatchmakingScreen } from './screens/MatchmakingScreen.js';
-import { ProfileScreen } from './screens/ProfileScreen.js';
-import { HistoryScreen } from './screens/HistoryScreen.js';
-import { GuideScreen } from './screens/GuideScreen.js';
+
+const ProfileScreen = lazy(() =>
+  import('./screens/ProfileScreen.js').then((m) => ({ default: m.ProfileScreen })),
+);
+const HistoryScreen = lazy(() =>
+  import('./screens/HistoryScreen.js').then((m) => ({ default: m.HistoryScreen })),
+);
+const GuideScreen = lazy(() =>
+  import('./screens/GuideScreen.js').then((m) => ({ default: m.GuideScreen })),
+);
 
 type NavScreen =
   | 'landing'
@@ -1181,87 +1188,93 @@ export function ScreenRouter() {
   let screen: ReactNode;
   if (showingGuide) {
     screen = (
-      <GuideScreen
-        onBack={() => {
-          setGuideOpen(false);
-          if (!snapshot && route.screen === 'guide') {
+      <Suspense fallback={<div className="min-h-screen bg-slate-950" />}>
+        <GuideScreen
+          onBack={() => {
+            setGuideOpen(false);
+            if (!snapshot && route.screen === 'guide') {
+              navigateTo('menu');
+            }
+          }}
+          onPlay={() => {
+            setGuideOpen(false);
+            if (snapshot) {
+              setProfileOpen(false);
+              setHistoryOpen(false);
+              return;
+            }
             navigateTo('menu');
-          }
-        }}
-        onPlay={() => {
-          setGuideOpen(false);
-          if (snapshot) {
-            setProfileOpen(false);
-            setHistoryOpen(false);
-            return;
-          }
-          navigateTo('menu');
-        }}
-      />
+          }}
+        />
+      </Suspense>
     );
   } else if (showingProfile) {
     screen = (
-      <ProfileScreen
-        user={authUser}
-        profile={userProfile}
-        nickname={nickname}
-        avatarId={avatarId}
-        themeId={themeId}
-        matchHistory={userGameHistory}
-        currentRoomCode={snapshot?.roomCode ?? null}
-        social={socialState}
-        onRefreshSocial={() => refreshSocialState()}
-        onOpenPlayerModal={(target) => setInspectTarget(target)}
-        onInviteToLobby={handleInviteToLobby}
-        onAcceptLobbyInvite={handleAcceptLobbyInvite}
-        onClearHistory={() => {
-          clearMatchHistoryForUser(authUser?.uid ?? null);
-          setUserGameHistory([]);
-        }}
-        onOpenMatchReplay={(matchId) => {
-          setReplayReturnTo('profile');
-          setProfileOpen(false);
-          setHistoryOpen(false);
-          setReplayArchiveId(matchId);
-        }}
-        onSelectAvatar={handleSelectAvatar}
-        onNicknameUpdated={handleNicknameUpdated}
-        onProfileReloaded={() => syncProfileForUser(authUser)}
-        initialSubView={profileInitialSubView}
-        onBack={() => {
-          setProfileInitialSubView(undefined);
-          setProfileOpen(false);
-        }}
-      />
+      <Suspense fallback={<div className="min-h-screen bg-slate-950" />}>
+        <ProfileScreen
+          user={authUser}
+          profile={userProfile}
+          nickname={nickname}
+          avatarId={avatarId}
+          themeId={themeId}
+          matchHistory={userGameHistory}
+          currentRoomCode={snapshot?.roomCode ?? null}
+          social={socialState}
+          onRefreshSocial={() => refreshSocialState()}
+          onOpenPlayerModal={(target) => setInspectTarget(target)}
+          onInviteToLobby={handleInviteToLobby}
+          onAcceptLobbyInvite={handleAcceptLobbyInvite}
+          onClearHistory={() => {
+            clearMatchHistoryForUser(authUser?.uid ?? null);
+            setUserGameHistory([]);
+          }}
+          onOpenMatchReplay={(matchId) => {
+            setReplayReturnTo('profile');
+            setProfileOpen(false);
+            setHistoryOpen(false);
+            setReplayArchiveId(matchId);
+          }}
+          onSelectAvatar={handleSelectAvatar}
+          onNicknameUpdated={handleNicknameUpdated}
+          onProfileReloaded={() => syncProfileForUser(authUser)}
+          initialSubView={profileInitialSubView}
+          onBack={() => {
+            setProfileInitialSubView(undefined);
+            setProfileOpen(false);
+          }}
+        />
+      </Suspense>
     );
   } else if (showingHistory) {
     screen = (
-      <HistoryScreen
-        sessions={sessions}
-        joinedRoomCodes={joinedRoomCodes}
-        currentRoomCode={snapshot?.roomCode ?? null}
-        connected={connected}
-        user={authUser}
-        matchHistory={userGameHistory}
-        onRejoin={handleRejoinSession}
-        onRefreshSessions={() => emit({ v: PROTOCOL_VERSION, type: 'list-sessions' })}
-        onClearMatchHistory={() => {
-          clearMatchHistoryForUser(authUser?.uid ?? null);
-          setUserGameHistory([]);
-        }}
-        onOpenMatchReplay={(matchId) => {
-          setReplayReturnTo('history');
-          setHistoryOpen(false);
-          setProfileOpen(false);
-          setReplayArchiveId(matchId);
-        }}
-        onBack={() => {
-          setHistoryOpen(false);
-          if (!snapshot && route.screen === 'history') {
-            navigateTo('menu');
-          }
-        }}
-      />
+      <Suspense fallback={<div className="min-h-screen bg-slate-950" />}>
+        <HistoryScreen
+          sessions={sessions}
+          joinedRoomCodes={joinedRoomCodes}
+          currentRoomCode={snapshot?.roomCode ?? null}
+          connected={connected}
+          user={authUser}
+          matchHistory={userGameHistory}
+          onRejoin={handleRejoinSession}
+          onRefreshSessions={() => emit({ v: PROTOCOL_VERSION, type: 'list-sessions' })}
+          onClearMatchHistory={() => {
+            clearMatchHistoryForUser(authUser?.uid ?? null);
+            setUserGameHistory([]);
+          }}
+          onOpenMatchReplay={(matchId) => {
+            setReplayReturnTo('history');
+            setHistoryOpen(false);
+            setProfileOpen(false);
+            setReplayArchiveId(matchId);
+          }}
+          onBack={() => {
+            setHistoryOpen(false);
+            if (!snapshot && route.screen === 'history') {
+              navigateTo('menu');
+            }
+          }}
+        />
+      </Suspense>
     );
   } else if (replayArchive) {
     screen = (

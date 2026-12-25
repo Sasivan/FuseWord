@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { HomeFeedbackSection } from '../HomeFeedbackSection.js';
 import { HomeLexiconWidget, HomeOrbitWidget } from '../HomeShowcaseWidgets.js';
+import { API_BASE_URL } from '../../lib/socket.js';
 
 gsap.registerPlugin(ScrollTrigger, useGSAP);
 
@@ -137,7 +138,7 @@ export function LandingScreen({
 
   const refillBuffer = useCallback(() => {
     if (syllableQueueRef.current.length >= 6) return;
-    void fetch('/api/practice/syllable')
+    void fetch(`${API_BASE_URL}/api/practice/syllable`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { syllable?: string } | null) => {
         if (data?.syllable) {
@@ -300,7 +301,7 @@ export function LandingScreen({
     inputRef.current?.focus();
 
     // Verify asynchronously in background against English dictionary
-    void fetch('/api/practice/verify', {
+    void fetch(`${API_BASE_URL}/api/practice/verify`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ word, syllable: target }),

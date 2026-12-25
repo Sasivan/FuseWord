@@ -7,8 +7,11 @@ const STORAGE_KEY = 'fuseword.session';
 const NICKNAME_COOKIE = 'fw_username';
 const NICKNAME_STORAGE_KEY = 'fuseword.nickname';
 
-const SERVER_URL: string =
-  (import.meta.env.VITE_SERVER_URL as string | undefined) ?? window.location.origin;
+export const API_BASE_URL: string =
+  (import.meta.env.VITE_SERVER_URL as string | undefined)?.replace(/\/+$/, '') ?? '';
+
+export const SERVER_URL: string =
+  API_BASE_URL || (typeof window !== 'undefined' ? window.location.origin : '');
 
 export type StoredSession = {
   roomCode: string;

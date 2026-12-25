@@ -22,7 +22,6 @@ import {
   deleteDoc,
   doc,
   getDoc,
-  getDocFromServer,
   getDocs,
   getFirestore,
   limit,
@@ -36,11 +35,32 @@ import {
   writeBatch,
   type Timestamp,
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import firebaseAppletConfig from '../../firebase-applet-config.json';
 import { DEFAULT_AVATAR_ID, isValidAvatarId } from './avatars.js';
 
-export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
-export const FIREBASE_AUTH_PROVIDERS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`;
+const isDev = import.meta.env.DEV;
+
+const envApiKey = import.meta.env.VITE_FIREBASE_API_KEY as string | undefined;
+const envAuthDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined;
+const envProjectId = import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined;
+const envStorageBucket = import.meta.env.VITE_FIREBASE_STORAGE_BUCKET as string | undefined;
+const envMessagingSenderId = import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID as string | undefined;
+const envAppId = import.meta.env.VITE_FIREBASE_APP_ID as string | undefined;
+const envDatabaseId = import.meta.env.VITE_FIREBASE_DATABASE_ID as string | undefined;
+
+const effectiveConfig = {
+  apiKey: envApiKey || (isDev ? firebaseAppletConfig.apiKey : ''),
+  authDomain: envAuthDomain || (isDev ? firebaseAppletConfig.authDomain : ''),
+  projectId: envProjectId || (isDev ? firebaseAppletConfig.projectId : ''),
+  storageBucket: envStorageBucket || (isDev ? firebaseAppletConfig.storageBucket : ''),
+  messagingSenderId: envMessagingSenderId || (isDev ? firebaseAppletConfig.messagingSenderId : ''),
+  appId: envAppId || (isDev ? firebaseAppletConfig.appId : ''),
+  firestoreDatabaseId:
+    envDatabaseId || (isDev ? firebaseAppletConfig.firestoreDatabaseId : '(default)') || '(default)',
+};
+
+export const FIREBASE_PROJECT_ID = effectiveConfig.projectId;
+export const FIREBASE_AUTH_PROVIDERS_URL = `https://console.firebase.google.com/project/${effectiveConfig.projectId}/authentication/providers`;
 export const ADMIN_EMAIL = 'sasivan177@gmail.com';
 export const GOOGLE_DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
 
@@ -56,9 +76,9 @@ export function isAdminUser(user: User | null | undefined): boolean {
   );
 }
 
-const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+const app = getApps().length > 0 ? getApp() : initializeApp(effectiveConfig);
 export const auth = getAuth(app);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = getFirestore(app, effectiveConfig.firestoreDatabaseId);
 
 export const OperationType = {
   CREATE: 'create',
@@ -118,17 +138,7 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-async function testConnection(): Promise<void> {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
-  }
-}
 
-void testConnection();
 
 export type UserProfileDoc = {
   uid: string;
@@ -641,7 +651,6 @@ function toFeedbackDoc(id: string, raw: Record<string, unknown>): FeedbackDoc {
   };
 }
 
-const GUEST_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function submitUserFeedback(params: {
   category: FeedbackCategory;
@@ -650,28 +659,17 @@ export async function submitUserFeedback(params: {
   authorEmail?: string;
 }): Promise<FeedbackDoc> {
   const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Please sign in or create an account to send feedback.');
+  }
   const cleanMessage = params.message.trim().slice(0, 1500);
   if (cleanMessage.length < 5) {
     throw new Error('Feedback message must be at least 5 characters.');
   }
 
-  let uid = 'guest';
-  let authorEmail = '';
-  let authorName = clampDisplayName(params.authorName || 'Guest', 'Guest');
-
-  if (user) {
-    uid = user.uid;
-    authorName = clampDisplayName(params.authorName || user.displayName || 'Player', 'Player');
-    authorEmail = (user.email ?? '').trim().slice(0, 128);
-  } else if (params.authorEmail) {
-    const trimmedEmail = params.authorEmail.trim().slice(0, 128);
-    if (trimmedEmail.length > 0) {
-      if (!GUEST_EMAIL_RE.test(trimmedEmail)) {
-        throw new Error('Please enter a valid email address or leave it blank.');
-      }
-      authorEmail = trimmedEmail;
-    }
-  }
+  const uid = user.uid;
+  const authorName = clampDisplayName(params.authorName || user.displayName || 'Player', 'Player');
+  const authorEmail = (user.email ?? '').trim().slice(0, 128);
 
   const feedbackId = `fb_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
   const path = `feedback/${feedbackId}`;

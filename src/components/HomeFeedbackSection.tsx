@@ -24,10 +24,9 @@ const CATEGORY_OPTIONS: CustomSelectOption[] = [
 export const HomeFeedbackSection = memo(function HomeFeedbackSection({
   user = null,
   displayName = 'Player',
+  onRequestSignIn,
 }: HomeFeedbackSectionProps) {
   const [category, setCategory] = useState<FeedbackCategory>('gameplay');
-  const [guestName, setGuestName] = useState('');
-  const [guestEmail, setGuestEmail] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
@@ -51,10 +50,8 @@ export const HomeFeedbackSection = memo(function HomeFeedbackSection({
       await submitUserFeedback({
         category,
         message: trimmed,
-        authorName: user
-          ? displayName || user.displayName || 'Player'
-          : guestName.trim() || displayName || 'Guest',
-        authorEmail: user ? undefined : guestEmail.trim(),
+        authorName: displayName || user?.displayName || 'Player',
+        authorEmail: user?.email ?? undefined,
       });
       setMessage('');
       setSent(true);
@@ -94,8 +91,7 @@ export const HomeFeedbackSection = memo(function HomeFeedbackSection({
           Help shape Roche.
         </h2>
         <p className="fw-body">
-          Spotted a bug, lag, or balance tweak? Anyone can share feedback right here — no account
-          needed. Every note goes straight to the admin inbox.
+          Spotted a bug, lag, or balance tweak? Sign in to share feedback. Every note goes straight to the admin inbox.
         </p>
       </div>
 
@@ -112,7 +108,7 @@ export const HomeFeedbackSection = memo(function HomeFeedbackSection({
             faster.{' '}
             {user
               ? `Sending as ${displayName || user.displayName || 'Player'}.`
-              : 'Name and email are optional for guests.'}
+              : 'Sign in with your account to submit feedback.'}
           </p>
           {sent ? (
             <div className="fw-home-feedback__ok" role="status">
@@ -127,42 +123,26 @@ export const HomeFeedbackSection = memo(function HomeFeedbackSection({
           ) : null}
         </div>
 
-        <form className="fw-home-feedback__form" onSubmit={handleSubmit}>
-          {!user ? (
-            <div className="fw-home-feedback__guest-row">
-              <label className="fw-field">
-                <span className="fw-field__label">Name (optional)</span>
-                <input
-                  type="text"
-                  className="fw-input"
-                  maxLength={24}
-                  disabled={busy}
-                  value={guestName}
-                  placeholder={displayName && displayName !== 'Player' ? displayName : 'Guest'}
-                  onChange={(e) => setGuestName(e.target.value)}
-                />
-              </label>
-              <label className="fw-field">
-                <span className="fw-field__label">Email (optional)</span>
-                <input
-                  type="email"
-                  className="fw-input"
-                  maxLength={128}
-                  disabled={busy}
-                  value={guestEmail}
-                  placeholder="you@example.com"
-                  onChange={(e) => {
-                    setGuestEmail(e.target.value);
-                    if (errorText) setErrorText('');
-                  }}
-                />
-              </label>
-            </div>
-          ) : null}
-
-          <div className="fw-home-feedback__row">
-            <label className="fw-field fw-home-feedback__cat">
-              <span className="fw-field__label">Category</span>
+        {!user ? (
+          <div className="fw-home-feedback__guest-cta" style={{ marginTop: '1rem' }}>
+            <p className="fw-small" style={{ opacity: 0.8, marginBottom: '0.75rem' }}>
+              Create an account or sign in to send feedback directly to the team.
+            </p>
+            {onRequestSignIn ? (
+              <button
+                type="button"
+                className="fw-btn fw-btn--primary"
+                onClick={onRequestSignIn}
+              >
+                Sign in to Send Feedback
+              </button>
+            ) : null}
+          </div>
+        ) : (
+          <form className="fw-home-feedback__form" onSubmit={handleSubmit}>
+            <div className="fw-home-feedback__row">
+              <label className="fw-field fw-home-feedback__cat">
+                <span className="fw-field__label">Category</span>
               <CustomSelect
                 value={category}
                 options={CATEGORY_OPTIONS}
@@ -204,6 +184,7 @@ export const HomeFeedbackSection = memo(function HomeFeedbackSection({
             </button>
           </div>
         </form>
+        )}
       </div>
     </section>
   );
